@@ -56,6 +56,9 @@ public sealed partial class MainWindow : Window
     private SubtaskEditorDialog? _subtaskEditor;
     private NativeMethods.POINT _dragStartCursor;
     private NativeMethods.RECT _dragStartRect;
+    private bool _dragMovePending;
+    private NativeMethods.POINT _dragPendingCursor;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragMoveTimer;
     private readonly List<(IntPtr Hwnd, int OffsetX, int OffsetY)> _attachedFollowers = new();
 
     public MainWindow(TodoRepository repository, SettingsService settings, Notifier notifier,
@@ -1230,14 +1233,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
+        if (!WindowDragHelper.IsPrimaryPointerPressed(Root, e))
         {
-            _attachedFollowers.Clear();
             return;
         }
 
-        if (!WindowDragHelper.IsPrimaryPointerPressed((UIElement)sender, e))
+        ClearDragTopmost();
+        if (WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
         {
+            _attachedFollowers.Clear();
             return;
         }
 
@@ -1267,9 +1271,20 @@ public sealed partial class MainWindow : Window
 
         if (WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out var cursor))
         {
-            MoveWindowTo(
-                _dragStartRect.Left + cursor.X - _dragStartCursor.X,
-                _dragStartRect.Top + cursor.Y - _dragStartCursor.Y);
+            _dragPendingCursor = cursor;
+            _dragMovePending = true;
+            if (_dragMoveTimer is null)
+            {
+                _dragMoveTimer = _dispatcher.CreateTimer();
+                _dragMoveTimer.Interval = TimeSpan.FromMilliseconds(16);
+                _dragMoveTimer.IsRepeating = true;
+                _dragMoveTimer.Tick += DragMoveTimer_Tick;
+            }
+
+            if (!_dragMoveTimer.IsRunning)
+            {
+                _dragMoveTimer.Start();
+            }
         }
 
         e.Handled = true;
@@ -1288,6 +1303,7 @@ public sealed partial class MainWindow : Window
         }
 
         _dragging = false;
+        FlushPendingMouseDrag();
         _attachedFollowers.Clear();
         ((UIElement)sender).ReleasePointerCapture(e.Pointer);
         SavePosition();
@@ -1300,6 +1316,7 @@ public sealed partial class MainWindow : Window
     {
         var wasTouchDragging = WindowDragHelper.IsTouchDragActive(_hwnd);
         WindowDragHelper.CancelTouchDrag(_hwnd);
+        StopMouseDragTimer();
         if (!_dragging)
         {
             if (wasTouchDragging)
@@ -1315,31 +1332,90 @@ public sealed partial class MainWindow : Window
         SavePosition();
     }
 
+    private void ClearDragTopmost()
+    {
+        var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        if ((exStyle & NativeMethods.WS_EX_TOPMOST) == 0)
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            _hwnd, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    private void DragMoveTimer_Tick(
+        Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (!_dragging)
+        {
+            sender.Stop();
+            _dragMovePending = false;
+            return;
+        }
+
+        if (!_dragMovePending)
+        {
+            return;
+        }
+
+        _dragMovePending = false;
+        MoveWindowTo(
+            _dragStartRect.Left + _dragPendingCursor.X - _dragStartCursor.X,
+            _dragStartRect.Top + _dragPendingCursor.Y - _dragStartCursor.Y);
+    }
+
+    private void FlushPendingMouseDrag()
+    {
+        if (_dragMovePending)
+        {
+            _dragMovePending = false;
+            MoveWindowTo(
+                _dragStartRect.Left + _dragPendingCursor.X - _dragStartCursor.X,
+                _dragStartRect.Top + _dragPendingCursor.Y - _dragStartCursor.Y);
+        }
+
+        StopMouseDragTimer();
+    }
+
+    private void StopMouseDragTimer()
+    {
+        _dragMovePending = false;
+        _dragMoveTimer?.Stop();
+    }
+
     private void MoveWindowTo(int screenX, int screenY)
     {
-        var width = _dragStartRect.Right - _dragStartRect.Left;
-        var height = _dragStartRect.Bottom - _dragStartRect.Top;
-
         if (_attachedFollowers.Count == 0)
         {
             NativeMethods.SetWindowPos(
-                _hwnd, NativeMethods.HWND_NOTOPMOST,
-                screenX, screenY, width, height, NativeMethods.SWP_NOACTIVATE);
+                _hwnd, IntPtr.Zero,
+                screenX, screenY, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
+                | NativeMethods.SWP_NOSENDCHANGING);
             return;
         }
+
+        var width = _dragStartRect.Right - _dragStartRect.Left;
+        var height = _dragStartRect.Bottom - _dragStartRect.Top;
 
         var hdwp = NativeMethods.BeginDeferWindowPos(1 + _attachedFollowers.Count);
         if (hdwp == IntPtr.Zero)
         {
             NativeMethods.SetWindowPos(
-                _hwnd, NativeMethods.HWND_NOTOPMOST,
-                screenX, screenY, width, height, NativeMethods.SWP_NOACTIVATE);
+                _hwnd, IntPtr.Zero,
+                screenX, screenY, 0, 0,
+                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
+                | NativeMethods.SWP_NOSENDCHANGING);
             return;
         }
 
         hdwp = NativeMethods.DeferWindowPos(
-            hdwp, _hwnd, NativeMethods.HWND_NOTOPMOST,
-            screenX, screenY, width, height, NativeMethods.SWP_NOACTIVATE);
+            hdwp, _hwnd, IntPtr.Zero,
+            screenX, screenY, width, height,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
+            | NativeMethods.SWP_NOSENDCHANGING);
 
         foreach (var (subHwnd, offsetX, offsetY) in _attachedFollowers)
         {
@@ -1353,7 +1429,8 @@ public sealed partial class MainWindow : Window
                 hdwp = NativeMethods.DeferWindowPos(
                     hdwp, subHwnd, IntPtr.Zero,
                     screenX + offsetX, screenY + offsetY, 0, 0,
-                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
+                    | NativeMethods.SWP_NOSENDCHANGING);
             }
         }
 

@@ -2,7 +2,6 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using ToDooo.Interop;
 using Windows.Foundation;
 
@@ -11,7 +10,7 @@ namespace ToDooo.Helpers;
 /// <summary>
 /// 统一鼠标与触屏/触控笔的标题栏拖拽，不修改任何窗口样式。
 /// - 鼠标：继续走原有 GetCursorPos 绝对坐标逻辑；
-/// - 触屏/笔：用屏幕绝对坐标锚定，每帧只提交一次 SetWindowPos，
+/// - 触屏/笔：用屏幕绝对坐标锚定，定时合并并在普通 UI 回调中提交 SetWindowPos，
 ///   避免窗口移动改变局部坐标基准后产生回弹和抽搐。
 /// </summary>
 internal static class WindowDragHelper
@@ -25,9 +24,9 @@ internal static class WindowDragHelper
         public NativeMethods.POINT LatestScreen;
         public NativeMethods.RECT StartWindowRect;
         public bool HasPendingMove;
-        public bool FallbackQueued;
         public Action<int, int>? MoveCallback;
-        public EventHandler<object>? RenderingHandler;
+        public DispatcherQueue? Dispatcher;
+        public DispatcherQueueTimer? Timer;
         public UIElement? CaptureElement;
     }
 
@@ -57,7 +56,12 @@ internal static class WindowDragHelper
             LatestScreen = startScreen,
             StartWindowRect = windowRect,
             CaptureElement = captureElement,
+            Dispatcher = root.DispatcherQueue,
         };
+        state.Timer = state.Dispatcher.CreateTimer();
+        state.Timer.Interval = TimeSpan.FromMilliseconds(16);
+        state.Timer.IsRepeating = true;
+        state.Timer.Tick += (_, _) => ApplyPendingTouchMove(hwnd, state);
         TouchStates[hwnd] = state;
         captureElement.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -86,20 +90,9 @@ internal static class WindowDragHelper
             state.MoveCallback = customMove;
         }
 
-        if (state.RenderingHandler is null)
+        if (state.Timer is not null && !state.Timer.IsRunning)
         {
-            state.RenderingHandler = (_, _) => ApplyPendingTouchMove(hwnd, state);
-            CompositionTarget.Rendering += state.RenderingHandler;
-        }
-
-        if (!state.FallbackQueued)
-        {
-            state.FallbackQueued = true;
-            root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-            {
-                state.FallbackQueued = false;
-                ApplyPendingTouchMove(hwnd, state);
-            });
+            state.Timer.Start();
         }
 
         return true;
@@ -114,7 +107,7 @@ internal static class WindowDragHelper
 
         ApplyPendingTouchMove(hwnd, state);
         TouchStates.Remove(hwnd);
-        StopRendering(state);
+        StopTimer(state);
         state.CaptureElement?.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
         return true;
@@ -124,7 +117,7 @@ internal static class WindowDragHelper
     {
         if (TouchStates.Remove(hwnd, out var state))
         {
-            StopRendering(state);
+            StopTimer(state);
         }
     }
 
@@ -157,15 +150,16 @@ internal static class WindowDragHelper
         NativeMethods.SetWindowPos(
             hwnd, IntPtr.Zero,
             x, y, 0, 0,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE);
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE
+            | NativeMethods.SWP_NOSENDCHANGING);
     }
 
-    private static void StopRendering(TouchDragState state)
+    private static void StopTimer(TouchDragState state)
     {
-        if (state.RenderingHandler is not null)
+        if (state.Timer is not null)
         {
-            CompositionTarget.Rendering -= state.RenderingHandler;
-            state.RenderingHandler = null;
+            state.Timer.Stop();
+            state.Timer = null;
         }
     }
 

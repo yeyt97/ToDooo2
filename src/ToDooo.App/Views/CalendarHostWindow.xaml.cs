@@ -6,7 +6,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using ToDooo.Helpers;
 using ToDooo.Interop;
@@ -38,8 +37,8 @@ public sealed partial class CalendarHostWindow : Window
     private NativeMethods.POINT _dragStartCursor;
     private NativeMethods.RECT _dragStartRect;
     private bool _dragMovePending;
-    private bool _dragFrameHooked;
     private NativeMethods.POINT _dragPendingCursor;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragMoveTimer;
     private readonly Action<int, int> _touchDragMove;
 
     private int _resizeHit;
@@ -800,10 +799,17 @@ public sealed partial class CalendarHostWindow : Window
 
         _dragPendingCursor = cursor;
         _dragMovePending = true;
-        if (!_dragFrameHooked)
+        if (_dragMoveTimer is null)
         {
-            _dragFrameHooked = true;
-            CompositionTarget.Rendering += DragFrame_Rendering;
+            _dragMoveTimer = DispatcherQueue.CreateTimer();
+            _dragMoveTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _dragMoveTimer.IsRepeating = true;
+            _dragMoveTimer.Tick += DragMoveTimer_Tick;
+        }
+
+        if (!_dragMoveTimer.IsRunning)
+        {
+            _dragMoveTimer.Start();
         }
 
         e.Handled = true;
@@ -828,24 +834,26 @@ public sealed partial class CalendarHostWindow : Window
             _hwnd, candidateX, candidateY, width, height, IntPtr.Zero, allowOffscreen: true);
         NativeMethods.SetWindowPos(
             _hwnd, IntPtr.Zero, x, y, 0, 0,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE);
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE
+            | NativeMethods.SWP_NOSENDCHANGING);
     }
 
-    private void DragFrame_Rendering(object? sender, object e)
+    private void DragMoveTimer_Tick(
+        Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
+        if (!_dragging)
+        {
+            sender.Stop();
+            _dragMovePending = false;
+            return;
+        }
+
         if (!_dragMovePending)
         {
-            StopDragFrame();
             return;
         }
 
         _dragMovePending = false;
-        if (!_dragging)
-        {
-            StopDragFrame();
-            return;
-        }
-
         ApplyMouseDrag(_dragPendingCursor);
     }
 
@@ -857,19 +865,13 @@ public sealed partial class CalendarHostWindow : Window
             ApplyMouseDrag(_dragPendingCursor);
         }
 
-        StopDragFrame();
+        StopMouseDragTimer();
     }
 
-    private void StopDragFrame()
+    private void StopMouseDragTimer()
     {
         _dragMovePending = false;
-        if (!_dragFrameHooked)
-        {
-            return;
-        }
-
-        _dragFrameHooked = false;
-        CompositionTarget.Rendering -= DragFrame_Rendering;
+        _dragMoveTimer?.Stop();
     }
 
     private void HeaderDragReleased(object? sender, PointerRoutedEventArgs e)
@@ -895,7 +897,7 @@ public sealed partial class CalendarHostWindow : Window
     private void HeaderDragCaptureLost(object? sender, PointerRoutedEventArgs e)
     {
         Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
-        StopDragFrame();
+        StopMouseDragTimer();
         if (!_dragging)
         {
             return;
@@ -1145,7 +1147,7 @@ public sealed partial class CalendarHostWindow : Window
         var wasDragging = _dragging || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd);
         _dragging = false;
         Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
-        StopDragFrame();
+        StopMouseDragTimer();
         if (wasDragging)
         {
             SaveCalendarPosition();
