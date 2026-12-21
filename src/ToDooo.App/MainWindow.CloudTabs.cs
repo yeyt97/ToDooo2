@@ -110,57 +110,91 @@ public sealed partial class MainWindow
         _tabTransitionVersion++;
         var version = _tabTransitionVersion;
 
-        // 立即在同一帧换上新列表。这里不能先淡出再等：旧内容会一直显示到新内容就绪，
-        // 中间不会有一段时间是空白的。入场只做轻微位移，避免切换显得生硬。
-        ViewModel.SelectCloudList(tab.Id);
+        // 标签高亮立刻跟上点击，内容再交给合成线程做过渡，点击不会有「没反应」的迟滞感。
+        ViewModel.SelectCloudList(tab.Id, applyFilter: false);
 
         var host = TodoContentHost;
         ElementCompositionPreview.SetIsTranslationEnabled(host, true);
         var visual = ElementCompositionPreview.GetElementVisual(host);
         var compositor = visual.Compositor;
 
-        // 连续快速切换时先停掉上一段动画并归位。
+        // 连续快速切换时先停掉上一段动画并归位，再从可见状态重新开始。
         visual.StopAnimation("Opacity");
         visual.StopAnimation("Translation");
         visual.Opacity = 1f;
         visual.Properties.InsertVector3("Translation", Vector3.Zero);
 
-        var inEase = compositor.CreateCubicBezierEasingFunction(
-            new Vector2(0.16f, 1f),
-            new Vector2(0.3f, 1f));
+        var outEase = compositor.CreateCubicBezierEasingFunction(
+            new Vector2(0.32f, 0f),
+            new Vector2(0.67f, 0f));
 
-        var slide = compositor.CreateVector3KeyFrameAnimation();
-        slide.Duration = TimeSpan.FromMilliseconds(220);
-        slide.InsertKeyFrame(0f, new Vector3(12f * direction, 0f, 0f));
-        slide.InsertKeyFrame(1f, Vector3.Zero, inEase);
+        var outSlide = compositor.CreateVector3KeyFrameAnimation();
+        outSlide.Duration = TimeSpan.FromMilliseconds(90);
+        outSlide.InsertKeyFrame(0f, Vector3.Zero);
+        outSlide.InsertKeyFrame(1f, new Vector3(-10f * direction, 0f, 0f), outEase);
 
-        // 不从 0 透明度开始：内容在切换那一帧就是可见的，只做很轻的提亮，不会闪白/空白。
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.Duration = TimeSpan.FromMilliseconds(180);
-        fade.InsertKeyFrame(0f, 0.84f);
-        fade.InsertKeyFrame(1f, 1f, inEase);
+        var outFade = compositor.CreateScalarKeyFrameAnimation();
+        outFade.Duration = TimeSpan.FromMilliseconds(80);
+        outFade.InsertKeyFrame(0f, 1f);
+        outFade.InsertKeyFrame(1f, 0f, outEase);
 
         _tabTransitionRunning = true;
 
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        batch.Completed += (_, _) => _dispatcher.TryEnqueue(() =>
+        var outBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        outBatch.Completed += (_, _) => _dispatcher.TryEnqueue(() =>
         {
             if (version != _tabTransitionVersion)
             {
                 return;
             }
 
+            // 先换数据，再把入场动画交给合成线程。这里不再同步 UpdateLayout：
+            // 容器创建和布局那点时间动画照常在走，就不会「先卡一下再淡入」。
+            ViewModel.RefreshVisibleItems();
+
             visual.StopAnimation("Opacity");
             visual.StopAnimation("Translation");
-            visual.Opacity = 1f;
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            _tabTransitionRunning = false;
-            FlushDeferredAppleReload();
+            visual.Opacity = 0f;
+            visual.Properties.InsertVector3("Translation", new Vector3(16f * direction, 0f, 0f));
+
+            var inEase = compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.16f, 1f),
+                new Vector2(0.3f, 1f));
+
+            var inSlide = compositor.CreateVector3KeyFrameAnimation();
+            inSlide.Duration = TimeSpan.FromMilliseconds(240);
+            inSlide.InsertKeyFrame(0f, new Vector3(16f * direction, 0f, 0f));
+            inSlide.InsertKeyFrame(1f, Vector3.Zero, inEase);
+
+            var inFade = compositor.CreateScalarKeyFrameAnimation();
+            inFade.Duration = TimeSpan.FromMilliseconds(200);
+            inFade.InsertKeyFrame(0f, 0f);
+            inFade.InsertKeyFrame(1f, 1f, inEase);
+
+            var inBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            inBatch.Completed += (_, _) => _dispatcher.TryEnqueue(() =>
+            {
+                if (version != _tabTransitionVersion)
+                {
+                    return;
+                }
+
+                visual.StopAnimation("Opacity");
+                visual.StopAnimation("Translation");
+                visual.Opacity = 1f;
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                _tabTransitionRunning = false;
+                FlushDeferredAppleReload();
+            });
+
+            visual.StartAnimation("Opacity", inFade);
+            visual.StartAnimation("Translation", inSlide);
+            inBatch.End();
         });
 
-        visual.StartAnimation("Opacity", fade);
-        visual.StartAnimation("Translation", slide);
-        batch.End();
+        visual.StartAnimation("Opacity", outFade);
+        visual.StartAnimation("Translation", outSlide);
+        outBatch.End();
     }
 
     private void CloudTabItem_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
