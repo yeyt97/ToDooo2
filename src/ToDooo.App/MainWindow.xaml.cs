@@ -1298,8 +1298,15 @@ public sealed partial class MainWindow : Window
 
     private void DragRegion_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        var wasTouchDragging = WindowDragHelper.IsTouchDragActive(_hwnd);
+        WindowDragHelper.CancelTouchDrag(_hwnd);
         if (!_dragging)
         {
+            if (wasTouchDragging)
+            {
+                SavePosition();
+            }
+
             return;
         }
 

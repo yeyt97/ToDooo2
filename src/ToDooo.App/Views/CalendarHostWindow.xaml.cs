@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using ToDooo.Helpers;
 using ToDooo.Interop;
@@ -36,6 +37,10 @@ public sealed partial class CalendarHostWindow : Window
     private bool _dragging;
     private NativeMethods.POINT _dragStartCursor;
     private NativeMethods.RECT _dragStartRect;
+    private bool _dragMovePending;
+    private bool _dragFrameHooked;
+    private NativeMethods.POINT _dragPendingCursor;
+    private readonly Action<int, int> _touchDragMove;
 
     private int _resizeHit;
     private NativeMethods.POINT _resizeStartCursor;
@@ -53,6 +58,7 @@ public sealed partial class CalendarHostWindow : Window
         CountdownStore? countdownStore = null,
         Action? openSettingsRequested = null)
     {
+        _touchDragMove = MoveTouchDragTo;
         _settings = settings;
         _collapseRequested = collapseRequested;
         _ownerHwnd = ownerHwnd;
@@ -140,7 +146,8 @@ public sealed partial class CalendarHostWindow : Window
 
     public IntPtr Hwnd => _hwnd;
 
-    public bool IsDraggingOrResizing => _dragging || _resizeHit != 0;
+    public bool IsDraggingOrResizing =>
+        _dragging || _resizeHit != 0 || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd);
 
     public event EventHandler? DockPointerEntered;
     public event EventHandler? DockPointerExited;
@@ -743,14 +750,19 @@ public sealed partial class CalendarHostWindow : Window
             return;
         }
 
+        if (!Helpers.WindowDragHelper.IsPrimaryPointerPressed(Root, e) ||
+            !NativeMethods.GetWindowRect(_hwnd, out _dragStartRect))
+        {
+            return;
+        }
+
+        CancelCalendarAutoHideFade();
         if (Helpers.WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, Root, e))
         {
             return;
         }
 
-        if (!Helpers.WindowDragHelper.IsPrimaryPointerPressed(Root, e) ||
-            !Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _dragStartCursor) ||
-            !NativeMethods.GetWindowRect(_hwnd, out _dragStartRect))
+        if (!Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _dragStartCursor))
         {
             return;
         }
@@ -775,18 +787,8 @@ public sealed partial class CalendarHostWindow : Window
 
     private void HeaderDragMoved(object? sender, PointerRoutedEventArgs e)
     {
-        var width = _dragStartRect.Right - _dragStartRect.Left;
-        var height = _dragStartRect.Bottom - _dragStartRect.Top;
-
         // 触屏拖动也走同一套边缘吸附逻辑。
-        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e, (tx, ty) =>
-            {
-                var (sx, sy) = WindowSnap.SnapDragged(
-                    _hwnd, tx, ty, width, height, IntPtr.Zero, allowOffscreen: true);
-                NativeMethods.SetWindowPos(
-                    _hwnd, IntPtr.Zero, sx, sy, width, height,
-                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-            }))
+        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e, _touchDragMove))
         {
             return;
         }
@@ -796,17 +798,78 @@ public sealed partial class CalendarHostWindow : Window
             return;
         }
 
-        var candidateX = _dragStartRect.Left + cursor.X - _dragStartCursor.X;
-        var candidateY = _dragStartRect.Top + cursor.Y - _dragStartCursor.Y;
+        _dragPendingCursor = cursor;
+        _dragMovePending = true;
+        if (!_dragFrameHooked)
+        {
+            _dragFrameHooked = true;
+            CompositionTarget.Rendering += DragFrame_Rendering;
+        }
+
+        e.Handled = true;
+    }
+
+    private void MoveTouchDragTo(int candidateX, int candidateY) =>
+        ApplyDragPosition(candidateX, candidateY);
+
+    private void ApplyMouseDrag(NativeMethods.POINT cursor) =>
+        ApplyDragPosition(
+            _dragStartRect.Left + cursor.X - _dragStartCursor.X,
+            _dragStartRect.Top + cursor.Y - _dragStartCursor.Y);
+
+    private void ApplyDragPosition(int candidateX, int candidateY)
+    {
+        var width = _dragStartRect.Right - _dragStartRect.Left;
+        var height = _dragStartRect.Bottom - _dragStartRect.Top;
 
         // 窗口之间互不捆绑：拖动只保留屏幕边缘吸附，不吸附主窗口。
         // 允许把日历拖到屏幕外（多屏或临时遮挡时有用），只保留屏幕边缘吸附。
         var (x, y) = WindowSnap.SnapDragged(
             _hwnd, candidateX, candidateY, width, height, IntPtr.Zero, allowOffscreen: true);
         NativeMethods.SetWindowPos(
-            _hwnd, IntPtr.Zero, x, y, width, height,
-            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-        e.Handled = true;
+            _hwnd, IntPtr.Zero, x, y, 0, 0,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE);
+    }
+
+    private void DragFrame_Rendering(object? sender, object e)
+    {
+        if (!_dragMovePending)
+        {
+            StopDragFrame();
+            return;
+        }
+
+        _dragMovePending = false;
+        if (!_dragging)
+        {
+            StopDragFrame();
+            return;
+        }
+
+        ApplyMouseDrag(_dragPendingCursor);
+    }
+
+    private void FlushPendingMouseDrag()
+    {
+        if (_dragMovePending)
+        {
+            _dragMovePending = false;
+            ApplyMouseDrag(_dragPendingCursor);
+        }
+
+        StopDragFrame();
+    }
+
+    private void StopDragFrame()
+    {
+        _dragMovePending = false;
+        if (!_dragFrameHooked)
+        {
+            return;
+        }
+
+        _dragFrameHooked = false;
+        CompositionTarget.Rendering -= DragFrame_Rendering;
     }
 
     private void HeaderDragReleased(object? sender, PointerRoutedEventArgs e)
@@ -823,6 +886,7 @@ public sealed partial class CalendarHostWindow : Window
         }
 
         _dragging = false;
+        FlushPendingMouseDrag();
         Root.ReleasePointerCapture(e.Pointer);
         SaveCalendarPosition();
         e.Handled = true;
@@ -831,6 +895,7 @@ public sealed partial class CalendarHostWindow : Window
     private void HeaderDragCaptureLost(object? sender, PointerRoutedEventArgs e)
     {
         Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
+        StopDragFrame();
         if (!_dragging)
         {
             return;
@@ -1001,7 +1066,7 @@ public sealed partial class CalendarHostWindow : Window
     private void Root_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var local = e.GetCurrentPoint(Root).Position;
-        if (_dragging)
+        if (_dragging || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd))
         {
             HeaderDragMoved(sender, e);
             return;
@@ -1057,7 +1122,7 @@ public sealed partial class CalendarHostWindow : Window
 
     private void Root_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragging)
+        if (_dragging || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd))
         {
             HeaderDragReleased(sender, e);
             return;
@@ -1077,7 +1142,15 @@ public sealed partial class CalendarHostWindow : Window
 
     private void Root_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
+        var wasDragging = _dragging || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd);
         _dragging = false;
+        Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
+        StopDragFrame();
+        if (wasDragging)
+        {
+            SaveCalendarPosition();
+        }
+
         if (_resizeHit == 0)
         {
             return;

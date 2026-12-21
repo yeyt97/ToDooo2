@@ -22,10 +22,7 @@
             Background="Transparent"
             ColumnSpacing="8"
             DoubleTapped="HeaderBar_DoubleTapped"
-            PointerCaptureLost="HeaderBar_PointerCaptureLost"
-            PointerMoved="HeaderBar_PointerMoved"
-            PointerPressed="HeaderBar_PointerPressed"
-            PointerReleased="HeaderBar_PointerReleased">
+            PointerPressed="HeaderBar_PointerPressed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />

@@ -261,6 +261,9 @@ internal static class NativeMethods
     public static extern bool ScreenToClient(IntPtr hWnd, ref POINT point);
 
     [DllImport("user32.dll")]
+    public static extern bool ClientToScreen(IntPtr hWnd, out POINT point);
+
+    [DllImport("user32.dll")]
     public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref POINT point, uint count);
 
     [DllImport("user32.dll")]

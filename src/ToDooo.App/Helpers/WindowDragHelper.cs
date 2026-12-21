@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using ToDooo.Interop;
 using Windows.Foundation;
 
@@ -10,8 +11,8 @@ namespace ToDooo.Helpers;
 /// <summary>
 /// 统一鼠标与触屏/触控笔的标题栏拖拽，不修改任何窗口样式。
 /// - 鼠标：继续走原有 GetCursorPos 绝对坐标逻辑；
-/// - 触屏/笔：使用低优先级队列合并帧内位移，等窗口坐标更新后再采样下一帧，
-///   彻底避免高频触控事件与 SetWindowPos 异步导致的回弹抽搐。
+/// - 触屏/笔：用屏幕绝对坐标锚定，每帧只提交一次 SetWindowPos，
+///   避免窗口移动改变局部坐标基准后产生回弹和抽搐。
 /// </summary>
 internal static class WindowDragHelper
 {
@@ -20,9 +21,13 @@ internal static class WindowDragHelper
     private sealed class TouchDragState
     {
         public uint PointerId;
-        public Point StartLocal;
-        public Point LatestLocal;
-        public bool MovePending;
+        public NativeMethods.POINT StartScreen;
+        public NativeMethods.POINT LatestScreen;
+        public NativeMethods.RECT StartWindowRect;
+        public bool HasPendingMove;
+        public bool FallbackQueued;
+        public Action<int, int>? MoveCallback;
+        public EventHandler<object>? RenderingHandler;
         public UIElement? CaptureElement;
     }
 
@@ -37,16 +42,20 @@ internal static class WindowDragHelper
     public static bool TryBeginTouchDrag(IntPtr hwnd, UIElement root, UIElement captureElement, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(root);
-        if (point.PointerDeviceType == PointerDeviceType.Mouse || !point.IsInContact)
+        if (point.PointerDeviceType == PointerDeviceType.Mouse || !point.IsInContact ||
+            hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var windowRect) ||
+            !TryGetPointerScreenPoint(hwnd, point.Position, out var startScreen))
         {
             return false;
         }
 
+        CancelTouchDrag(hwnd);
         var state = new TouchDragState
         {
             PointerId = e.Pointer.PointerId,
-            StartLocal = point.Position,
-            LatestLocal = point.Position,
+            StartScreen = startScreen,
+            LatestScreen = startScreen,
+            StartWindowRect = windowRect,
             CaptureElement = captureElement,
         };
         TouchStates[hwnd] = state;
@@ -62,52 +71,36 @@ internal static class WindowDragHelper
             return false;
         }
 
-        state.LatestLocal = e.GetCurrentPoint(root).Position;
         e.Handled = true;
 
-        if (state.MovePending)
+        var point = e.GetCurrentPoint(root).Position;
+        if (!TryGetPointerScreenPoint(hwnd, point, out var screen))
         {
             return true;
         }
 
-        state.MovePending = true;
-        root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        state.LatestScreen = screen;
+        state.HasPendingMove = true;
+        if (customMove is not null)
         {
-            state.MovePending = false;
-            if (!TouchStates.TryGetValue(hwnd, out var current) || !ReferenceEquals(current, state))
-            {
-                return;
-            }
+            state.MoveCallback = customMove;
+        }
 
-            if (!NativeMethods.GetWindowRect(hwnd, out var rect))
-            {
-                return;
-            }
+        if (state.RenderingHandler is null)
+        {
+            state.RenderingHandler = (_, _) => ApplyPendingTouchMove(hwnd, state);
+            CompositionTarget.Rendering += state.RenderingHandler;
+        }
 
-            var scale = Math.Max(1.0, NativeMethods.GetDpiForWindow(hwnd) / 96.0);
-            var dx = (int)Math.Round((state.LatestLocal.X - state.StartLocal.X) * scale);
-            var dy = (int)Math.Round((state.LatestLocal.Y - state.StartLocal.Y) * scale);
-            if (dx == 0 && dy == 0)
+        if (!state.FallbackQueued)
+        {
+            state.FallbackQueued = true;
+            root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                return;
-            }
-
-            var newX = rect.Left + dx;
-            var newY = rect.Top + dy;
-            if (customMove is not null)
-            {
-                customMove(newX, newY);
-            }
-            else
-            {
-                NativeMethods.SetWindowPos(
-                    hwnd, IntPtr.Zero,
-                    newX, newY,
-                    rect.Right - rect.Left,
-                    rect.Bottom - rect.Top,
-                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-            }
-        });
+                state.FallbackQueued = false;
+                ApplyPendingTouchMove(hwnd, state);
+            });
+        }
 
         return true;
     }
@@ -119,14 +112,77 @@ internal static class WindowDragHelper
             return false;
         }
 
+        ApplyPendingTouchMove(hwnd, state);
         TouchStates.Remove(hwnd);
+        StopRendering(state);
         state.CaptureElement?.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
         return true;
     }
 
-    public static void CancelTouchDrag(IntPtr hwnd) => TouchStates.Remove(hwnd);
+    public static void CancelTouchDrag(IntPtr hwnd)
+    {
+        if (TouchStates.Remove(hwnd, out var state))
+        {
+            StopRendering(state);
+        }
+    }
+
+    public static bool IsTouchDragActive(IntPtr hwnd) => TouchStates.ContainsKey(hwnd);
 
     public static bool TryGetScreenPoint(IntPtr hwnd, UIElement root, PointerRoutedEventArgs e, out NativeMethods.POINT screenPoint) =>
         NativeMethods.GetCursorPos(out screenPoint);
+
+    private static void ApplyPendingTouchMove(IntPtr hwnd, TouchDragState state)
+    {
+        if (!state.HasPendingMove)
+        {
+            return;
+        }
+
+        state.HasPendingMove = false;
+        if (!TouchStates.TryGetValue(hwnd, out var current) || !ReferenceEquals(current, state))
+        {
+            return;
+        }
+
+        var x = state.StartWindowRect.Left + state.LatestScreen.X - state.StartScreen.X;
+        var y = state.StartWindowRect.Top + state.LatestScreen.Y - state.StartScreen.Y;
+        if (state.MoveCallback is not null)
+        {
+            state.MoveCallback(x, y);
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            hwnd, IntPtr.Zero,
+            x, y, 0, 0,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE);
+    }
+
+    private static void StopRendering(TouchDragState state)
+    {
+        if (state.RenderingHandler is not null)
+        {
+            CompositionTarget.Rendering -= state.RenderingHandler;
+            state.RenderingHandler = null;
+        }
+    }
+
+    private static bool TryGetPointerScreenPoint(IntPtr hwnd, Point local, out NativeMethods.POINT screenPoint)
+    {
+        screenPoint = default;
+        if (!NativeMethods.ClientToScreen(hwnd, out var clientOrigin))
+        {
+            return false;
+        }
+
+        var scale = Math.Max(1.0, NativeMethods.GetDpiForWindow(hwnd) / 96.0);
+        screenPoint = new NativeMethods.POINT
+        {
+            X = clientOrigin.X + (int)Math.Round(local.X * scale),
+            Y = clientOrigin.Y + (int)Math.Round(local.Y * scale),
+        };
+        return true;
+    }
 }

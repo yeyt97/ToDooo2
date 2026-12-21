@@ -870,7 +870,11 @@ public sealed partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => _dragging = false;
+    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _dragging = false;
+        Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
+    }
 
     private void MoveCenterOver(AppWindow? owner)
     {
