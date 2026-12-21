@@ -138,7 +138,6 @@ public sealed partial class MainWindow
         cardLayer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
         cardLayer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         cardLayer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        cardLayer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         cardLayer.Children.Add(new CheckBox
         {
@@ -165,6 +164,33 @@ public sealed partial class MainWindow
             cardLayer.Children.Add(bar);
         }
 
+        var titleHost = new Grid
+        {
+            Margin = new Thickness(0, 8, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        titleHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        if (item.IsImportant)
+        {
+            var starHost = new Grid
+            {
+                Height = 20,
+                Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            starHost.Children.Add(new FontIcon
+            {
+                Glyph = Bind.ImportantGlyph(true),
+                FontSize = 11,
+                Foreground = accentBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            titleHost.Children.Add(starHost);
+        }
+
         var title = new TextBlock
         {
             Text = item.Title,
@@ -176,32 +202,12 @@ public sealed partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             Foreground = textPrimary,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 8, 0, 0),
         };
-        Grid.SetColumn(title, 2);
-        cardLayer.Children.Add(title);
+        Grid.SetColumn(title, 1);
+        titleHost.Children.Add(title);
 
-        if (item.IsImportant)
-        {
-            var starHost = new Grid
-            {
-                Width = 26,
-                Height = 26,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 6, 0, 0),
-            };
-            starHost.Children.Add(new FontIcon
-            {
-                Glyph = Bind.ImportantGlyph(true),
-                FontSize = 13,
-                Foreground = accentBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            Grid.SetColumn(starHost, 3);
-            cardLayer.Children.Add(starHost);
-        }
+        Grid.SetColumn(titleHost, 2);
+        cardLayer.Children.Add(titleHost);
 
         root.Children.Add(inputLayer);
         root.Children.Add(cardLayer);

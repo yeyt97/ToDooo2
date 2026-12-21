@@ -1181,7 +1181,7 @@ public sealed partial class MainWindow : Window
         return dialog;
     }
 
-    // 悬停整张卡片时显示新增子任务操作；收藏星标只在已收藏的任务上常驻。
+    // 悬停整张卡片时显示新增子任务操作；收藏星标只在已收藏任务的标题左侧显示。
     private void TodoCard_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not Border card)
@@ -1225,26 +1225,6 @@ public sealed partial class MainWindow : Window
         }
 
         return null;
-    }
-
-    private void QuickImportant_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { DataContext: TodoItem item })
-        {
-            ViewModel.ToggleImportant(item);
-            UpdateFilterVisuals();
-
-            // 不等绑定/列表刷新，直接给当前按钮一个即时反馈。
-            if (sender is Button star)
-            {
-                if (star.Content is FontIcon icon)
-                {
-                    icon.Glyph = item.IsImportant ? "\uE735" : "\uE734";
-                    icon.Foreground = (Brush)Application.Current.Resources[
-                        item.IsImportant ? "AccentBrush" : "TextMutedBrush"];
-                }
-            }
-        }
     }
 
     private async void ClearCompleted_Click(object sender, RoutedEventArgs e)

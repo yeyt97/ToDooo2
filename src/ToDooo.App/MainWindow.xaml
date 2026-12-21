@@ -751,19 +751,41 @@
                                             Spacing="3"
                                              VerticalAlignment="Top"
                                             Opacity="{x:Bind helpers:Bind.DoneOpacity(IsDone), Mode=OneWay}">
-                                            <TextBlock
-                                                Tag="TaskTitleText"
-                                                HorizontalAlignment="Left"
-                                                DoubleTapped="TodoTitle_DoubleTapped"
-                                                Text="{x:Bind Title, Mode=OneWay}"
-                                                FontSize="13"
-                                                LineHeight="20"
-                                                LineStackingStrategy="BlockLineHeight"
-                                                MaxLines="2"
-                                                TextTrimming="CharacterEllipsis"
-                                                TextWrapping="Wrap"
-                                                Foreground="{x:Bind helpers:Bind.TitleBrush(IsDone), Mode=OneWay}"
-                                                TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}" />
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <!--  已收藏的任务在标题左侧显示一颗不可点击的星；未收藏时不占位。  -->
+                                                <Grid
+                                                    Grid.Column="0"
+                                                    Height="20"
+                                                    Margin="0,0,4,0"
+                                                    VerticalAlignment="Top"
+                                                    IsHitTestVisible="False"
+                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(IsImportant), Mode=OneWay}">
+                                                    <FontIcon
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center"
+                                                        FontSize="11"
+                                                        Glyph="&#xE735;"
+                                                        Foreground="{ThemeResource AccentBrush}" />
+                                                </Grid>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Tag="TaskTitleText"
+                                                    HorizontalAlignment="Left"
+                                                    DoubleTapped="TodoTitle_DoubleTapped"
+                                                    Text="{x:Bind Title, Mode=OneWay}"
+                                                    FontSize="13"
+                                                    LineHeight="20"
+                                                    LineStackingStrategy="BlockLineHeight"
+                                                    MaxLines="2"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="Wrap"
+                                                    Foreground="{x:Bind helpers:Bind.TitleBrush(IsDone), Mode=OneWay}"
+                                                    TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}" />
+                                            </Grid>
                                             <StackPanel
                                                 Orientation="Horizontal"
                                                 Spacing="6"
@@ -868,19 +890,6 @@
                                                         Foreground="{ThemeResource TextMutedBrush}"
                                                         Glyph="&#xE710;" />
                                                 </Grid>
-                                            </Button>
-                                            <!--  只有已收藏的任务才显示星标；固定在卡片最右侧，左侧操作区宽度怎么变都不会带动它。  -->
-                                            <Button
-                                                AutomationProperties.Name="取消收藏"
-                                                ToolTipService.ToolTip="取消收藏"
-                                                Style="{StaticResource CardActionButtonStyle}"
-                                                Click="QuickImportant_Click"
-                                                VerticalAlignment="Top"
-                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(IsImportant), Mode=OneWay}">
-                                                <FontIcon
-                                                    Glyph="{x:Bind helpers:Bind.ImportantGlyph(IsImportant), Mode=OneWay}"
-                                                    FontSize="13"
-                                                    Foreground="{x:Bind helpers:Bind.ImportantForeground(IsImportant), Mode=OneWay}" />
                                             </Button>
                                         </StackPanel>
 
