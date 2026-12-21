@@ -1,0 +1,270 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using ToDooo.Models;
+using ToDooo.Services.ICloud;
+using Windows.UI;
+
+namespace ToDooo;
+
+public sealed partial class MainWindow
+{
+    private bool _appleShowCompleted;
+    private bool _icloudSyncRunning;
+    private bool _appleReloadDeferred;
+    private bool _logoHovered;
+    private AppleTodoRepository AppleRepository => (AppleTodoRepository)_repository;
+
+    private void ConfigureAppleList()
+    {
+        MainTitleText.Text = "ToDooo 测试版";
+        ViewModel.SetFilter(ViewModels.TodoFilter.All);
+        ViewModel.SetHideCompleted(true);
+        AppleRepository.SelectedList = null;
+        ViewModel.GroupItemsByList = true;
+        ViewModel.RestoreCollapsedCloudLists(_settings.Current.CollapsedTodoListIds);
+        ViewModel.RestoreHiddenCloudLists(_settings.Current.HiddenTodoListIds);
+        RefreshCloudTabs();
+        ApplyTodoListLayout();
+        ViewModel.RefreshCardVisuals();
+        // Keep the original list scroll and live input untouched when a periodic sync finds no change.
+        AppleRepository.Service.EventReceived += (name, _) =>
+        {
+            if (name is not ("sync_started" or "sync_finished" or "sync_error")) return;
+            _dispatcher.TryEnqueue(() => HandleAppleSyncEvent(name));
+        };
+    }
+
+    private void HandleAppleSyncEvent(string name)
+    {
+        if (name == "sync_started")
+        {
+            _icloudSyncRunning = true;
+            UpdateCloudSyncStatus();
+            return;
+        }
+
+        _icloudSyncRunning = false;
+        UpdateCloudSyncStatus();
+        if (name != "sync_finished")
+        {
+            return;
+        }
+
+        if (_cloudReorderInProgress || _tabTransitionRunning)
+        {
+            _appleReloadDeferred = true;
+            return;
+        }
+
+        if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null ||
+            _listAddBox is not null || _listAddHost is not null ||
+            _tabAddBox is not null || ViewModel.TabComposerActive || _todoMorphGhost is not null ||
+            AddBar.Visibility == Visibility.Visible || _editor is not null || _subtaskEditor is not null)
+        {
+            return;
+        }
+
+        if (AppleRepository.HasChanges())
+        {
+            ReloadAppleList();
+        }
+    }
+
+    private void FlushDeferredAppleReload()
+    {
+        if (!_appleReloadDeferred || _cloudReorderInProgress)
+        {
+            return;
+        }
+
+        _appleReloadDeferred = false;
+        if (AppleRepository.HasChanges())
+        {
+            ReloadAppleList();
+        }
+    }
+
+    private void UpdateCloudSyncStatus()
+    {
+        var active = _icloudSyncRunning || _cloudReorderInProgress;
+        AutomationProperties.SetName(SyncStatusButton, active ? "正在同步提醒事项" : "同步提醒事项");
+        ToolTipService.SetToolTip(SyncStatusButton,
+            active ? (_cloudReorderInProgress ? "正在同步列表…" : "正在同步…") : "同步提醒事项");
+        UpdateLogoSyncVisual(active);
+
+        var visual = ElementCompositionPreview.GetElementVisual(SyncStatusSpinnerHost);
+        if (!active)
+        {
+            visual.StopAnimation("RotationAngleInDegrees");
+            visual.RotationAngleInDegrees = 0f;
+            return;
+        }
+
+        visual.CenterPoint = new Vector3(8f, 8f, 0);
+        var spin = visual.Compositor.CreateScalarKeyFrameAnimation();
+        spin.Duration = TimeSpan.FromMilliseconds(900);
+        spin.InsertKeyFrame(0f, 0f);
+        spin.InsertKeyFrame(1f, 360f);
+        spin.IterationBehavior = Microsoft.UI.Composition.AnimationIterationBehavior.Forever;
+        visual.StartAnimation("RotationAngleInDegrees", spin);
+    }
+
+    private void SyncLogo_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _logoHovered = true;
+        UpdateLogoSyncVisual(_icloudSyncRunning || _cloudReorderInProgress);
+    }
+
+    private void SyncLogo_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _logoHovered = false;
+        UpdateLogoSyncVisual(_icloudSyncRunning || _cloudReorderInProgress);
+    }
+
+    private void UpdateLogoSyncVisual(bool active)
+    {
+        var showSync = active || _logoHovered;
+        LogoMark.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
+        SyncStatusSpinnerHost.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ReloadAppleList()
+    {
+        ViewModel.GroupItemsByList = true;
+        ViewModel.ReloadInPlace();
+        RefreshCloudTabs();
+        RestoreExpandedSubtasks();
+        UpdateFilterVisuals();
+    }
+
+    private IReadOnlyList<Views.TodoListOption> GetTodoListOptions()
+    {
+        var options = new List<Views.TodoListOption>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var list in AppleRepository.Lists.OfType<JsonObject>())
+        {
+            if (list["is_group"]?.GetValue<bool>() == true)
+            {
+                continue;
+            }
+
+            var id = AppleTodoRepository.Text(list, "id");
+            if (id.Length == 0 || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var title = AppleTodoRepository.Text(list, "title");
+            options.Add(new Views.TodoListOption(id, title.Length == 0 ? "未命名列表" : title));
+        }
+
+        return options;
+    }
+
+    internal static Brush? ParseAppleBrush(string? hex)
+    {
+        var value = hex?.TrimStart('#');
+        if (value is null || value.Length is not (6 or 8) || !uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var n)) return null;
+        return new SolidColorBrush(value.Length == 6 ? Color.FromArgb(255, (byte)(n >> 16), (byte)(n >> 8), (byte)n)
+            : Color.FromArgb((byte)n, (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8)));
+    }
+
+    private void BackgroundMenu_Opening(object sender, object e)
+    {
+        _contextMenuOpen = true;
+        CancelDockRetract();
+        BackgroundCompletedMenuItem.Text = _appleShowCompleted ? "隐藏已完成" : "显示已完成";
+        BackgroundSubtasksMenuItem.Text = ViewModel.SubtasksToggleText;
+        BackgroundSubtasksMenuItem.Visibility = ViewModel.HasVisibleSubtasks
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void BackgroundMenu_Closed(object sender, object e) => _contextMenuOpen = false;
+
+    private void BackgroundCompleted_Click(object sender, RoutedEventArgs e)
+    {
+        _appleShowCompleted = !_appleShowCompleted;
+        ViewModel.SetHideCompleted(!_appleShowCompleted);
+    }
+
+    private void BackgroundSubtasks_Click(object sender, RoutedEventArgs e)
+    {
+        var expand = !ViewModel.AreAllVisibleSubtasksExpanded;
+        if (!expand)
+        {
+            CommitSubtaskAddDraft();
+        }
+
+        foreach (var item in ViewModel.Items.Where(item => item.HasSubtasks).ToArray())
+        {
+            item.SubtasksExpanded = expand;
+            CloseSubtaskComposerIfCollapsed(item);
+        }
+
+        ViewModel.NotifySubtaskExpansionChanged();
+        SaveExpandedSubtasks();
+    }
+
+    private async void AppleSync_Click(object sender, RoutedEventArgs e)
+    {
+        if (_icloudSyncRunning || _cloudReorderInProgress)
+        {
+            return;
+        }
+
+        try { await AppleRepository.Service.CallAsync("sync"); }
+        catch (Exception exception) { ShowToast("同步失败：" + exception.Message); }
+    }
+
+    private void AppleSubtaskChevron_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: TodoItem todo }) ToggleSubtaskExpansion(todo);
+    }
+
+    private void AppleListGroup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TodoItem todo } || todo.CloudListId.Length == 0)
+        {
+            return;
+        }
+
+        if (!ViewModel.CollapsedCloudListIds.Contains(todo.CloudListId))
+        {
+            CommitListAddForList(todo.CloudListId);
+        }
+
+        ViewModel.ToggleCloudListCollapsed(todo.CloudListId);
+        _settings.Current.CollapsedTodoListIds = ViewModel.CollapsedCloudListIds.ToList();
+        _settings.Save();
+    }
+
+    private void AppleListGroupHide_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string listId } || listId.Length == 0)
+        {
+            return;
+        }
+
+        CommitListAddForList(listId);
+
+        if (!ViewModel.SetCloudListVisible(listId, false))
+        {
+            return;
+        }
+
+        _settings.Current.HiddenTodoListIds = ViewModel.HiddenCloudListIds.ToList();
+        _settings.Save();
+        RefreshCloudTabs();
+        _settingsWindow?.RefreshTodoListOptions();
+        ShowToast("已隐藏该列表，可在设置里重新显示");
+    }
+
+}

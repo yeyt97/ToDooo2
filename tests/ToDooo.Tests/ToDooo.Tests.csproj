@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- 直接链接被测源码：模型 / 视图模型 / 仓储都不依赖 WinUI，无需引用 UI 工程 -->
+  <ItemGroup>
+    <Compile Include="..\..\src\ToDooo.App\Models\TodoItem.cs" Link="Linked\Models\TodoItem.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Models\AppleTagEditor.cs" Link="Linked\Models\AppleTagEditor.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Models\CloudListTab.cs" Link="Linked\Models\CloudListTab.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Models\SmartView.cs" Link="Linked\Models\SmartView.cs" />
+    <Compile Include="..\..\src\ToDooo.App\ViewModels\MainViewModel.cs" Link="Linked\ViewModels\MainViewModel.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\TodoRepository.cs" Link="Linked\Services\TodoRepository.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\FullDataBackup.cs" Link="Linked\Services\FullDataBackup.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Helpers\NaturalDateParser.cs" Link="Linked\Helpers\NaturalDateParser.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Helpers\StickyNumberedList.cs" Link="Linked\Helpers\StickyNumberedList.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Helpers\BulkObservableCollection.cs" Link="Linked\Helpers\BulkObservableCollection.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\UpdateService.cs" Link="Linked\Services\UpdateService.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\PlaceSearchService.cs" Link="Linked\Services\PlaceSearchService.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\PlaceSuggestion.cs" Link="Linked\Services\PlaceSuggestion.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\PlaceParsers.cs" Link="Linked\Services\PlaceParsers.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Models\CalendarEvent.cs" Link="Linked\Models\CalendarEvent.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\IcsCalendar.cs" Link="Linked\Services\IcsCalendar.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\RecurrenceExpander.cs" Link="Linked\Services\RecurrenceExpander.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\CalendarRepository.cs" Link="Linked\Services\CalendarRepository.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\CalendarMergeService.cs" Link="Linked\Services\CalendarMergeService.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\CalendarSyncService.cs" Link="Linked\Services\CalendarSyncService.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\CalDavClient.cs" Link="Linked\Services\CalDavClient.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\AppleCalendarClient.cs" Link="Linked\Services\AppleCalendarClient.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\Cli\CliProtocol.cs" Link="Linked\Services\Cli\CliProtocol.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\Cli\CliCommands.cs" Link="Linked\Services\Cli\CliCommands.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\SecretProtector.cs" Link="Linked\Services\SecretProtector.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\AccountMask.cs" Link="Linked\Services\AccountMask.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\UpdateInstaller.cs" Link="Linked\Services\UpdateInstaller.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\AppPaths.cs" Link="Linked\Services\AppPaths.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Services\AtomicFile.cs" Link="Linked\Services\AtomicFile.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Views\MonthWeekLayout.cs" Link="Linked\Views\MonthWeekLayout.cs" />
+    <Compile Include="..\..\src\ToDooo.App\Views\CalendarMonthWindow.cs" Link="Linked\Views\CalendarMonthWindow.cs" />
+  </ItemGroup>
+
+</Project>

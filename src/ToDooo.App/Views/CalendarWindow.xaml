@@ -1,0 +1,480 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="ToDooo.Views.CalendarWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid
+        x:Name="Root"
+        Background="Transparent"
+        AllowDrop="True"
+        DragOver="Root_DragOver"
+        Drop="Root_Drop"
+        SizeChanged="Root_SizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="50" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid
+            x:Name="HeaderBar"
+            Padding="14,0,10,0"
+            Background="Transparent"
+            ColumnSpacing="8"
+            DoubleTapped="HeaderBar_DoubleTapped"
+            PointerCaptureLost="HeaderBar_PointerCaptureLost"
+            PointerMoved="HeaderBar_PointerMoved"
+            PointerPressed="HeaderBar_PointerPressed"
+            PointerReleased="HeaderBar_PointerReleased">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!--  左侧：侧栏开关、筛选  -->
+            <StackPanel
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="2">
+                <Button
+                    x:Name="RightPanelToggleButton"
+                    AutomationProperties.Name="收起详情"
+                    Click="RightPanelToggle_Click"
+                    Foreground="{ThemeResource AccentBrush}"
+                    Style="{StaticResource FlatIconButtonStyle}">
+                    <FontIcon x:Name="RightPanelToggleIcon" Glyph="&#xE90D;" FontSize="14" />
+                </Button>
+                <Button
+                    x:Name="CalendarFiltersButton"
+                    AutomationProperties.Name="日历显示选项"
+                    Style="{StaticResource FlatIconButtonStyle}">
+                    <FontIcon x:Name="CalendarFiltersIcon" Glyph="&#xE71C;" FontSize="13" />
+                    <Button.Flyout>
+                        <MenuFlyout
+                            Opening="FiltersFlyout_Opening"
+                            Closed="FiltersFlyout_Closed"
+                            Placement="BottomEdgeAlignedRight">
+                            <ToggleMenuFlyoutItem
+                                x:Name="ShowTodosMenuItem"
+                                Click="ShowTodos_Click"
+                                Text="待办" />
+                            <ToggleMenuFlyoutItem
+                                x:Name="HideCompletedMenuItem"
+                                Click="HideCompleted_Click"
+                                Text="已完成待办" />
+                            <MenuFlyoutSeparator />
+                            <!--  子菜单在展开时按仓库里的日历列表重建，勾选状态与设置页共用  -->
+                            <MenuFlyoutSubItem
+                                x:Name="CalendarSourcesMenuItem"
+                                Text="按日历筛选" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+                <Button
+                    x:Name="SyncButton"
+                    AutomationProperties.Name="同步日历"
+                    Click="SyncButton_Click"
+                    Style="{StaticResource FlatIconButtonStyle}">
+                    <Grid
+                        Width="20"
+                        Height="20"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                        <!--  只有这一层参与旋转；提示点在外面，不会跟着转。  -->
+                        <Grid
+                            x:Name="SyncSpinnerHost"
+                            Width="16"
+                            Height="16"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                            <FontIcon
+                                x:Name="SyncIcon"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontSize="13"
+                                Glyph="&#xE895;" />
+                        </Grid>
+                        <!--  待同步提示点：默认隐藏，有积压时亮橙色，悬停看具体原因。  -->
+                        <Border
+                            x:Name="SyncPendingDot"
+                            Width="7"
+                            Height="7"
+                            Margin="0,0,0,0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Background="#F0A030"
+                            CornerRadius="4"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <!--  日期切换 + 月/日 + 关闭：靠右  -->
+            <StackPanel
+                x:Name="NavigationGroup"
+                Grid.Column="2"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="6">
+                <Border
+                    x:Name="MonthNavBar"
+                    Padding="2"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource SegmentBarBrush}"
+                    BorderBrush="{ThemeResource LayerStrokeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7">
+                    <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+                        <Button
+                            x:Name="PrevNavButton"
+                            Width="26"
+                            Height="26"
+                            AutomationProperties.Name="上个月"
+                            AllowDrop="True"
+                            Click="PrevMonth_Click"
+                            DragLeave="MonthNav_DragLeave"
+                            DragOver="PrevMonth_DragOver"
+                            Style="{StaticResource FlatIconButtonStyle}">
+                            <FontIcon Glyph="&#xE76B;" FontSize="11" />
+                        </Button>
+                        <Button
+                            x:Name="MonthTitleButton"
+                            Height="26"
+                            Padding="6,0"
+                            AutomationProperties.Name="选择年月"
+                            Click="MonthTitle_Click"
+                            Style="{StaticResource LinkButtonStyle}">
+                            <TextBlock
+                                x:Name="MonthTitle"
+                                MinWidth="80"
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                TextAlignment="Center"
+                                Foreground="{ThemeResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button
+                            x:Name="NextNavButton"
+                            Width="26"
+                            Height="26"
+                            AutomationProperties.Name="下个月"
+                            AllowDrop="True"
+                            Click="NextMonth_Click"
+                            DragLeave="MonthNav_DragLeave"
+                            DragOver="NextMonth_DragOver"
+                            Style="{StaticResource FlatIconButtonStyle}">
+                            <FontIcon Glyph="&#xE76C;" FontSize="11" />
+                        </Button>
+                        <Button
+                            Height="26"
+                            Padding="8,0"
+                            AutomationProperties.Name="回到今天"
+                            Click="Today_Click"
+                            Style="{StaticResource LinkButtonStyle}"
+                            Content="今天" />
+                    </StackPanel>
+                </Border>
+                <Border
+                    Padding="2"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource SegmentBarBrush}"
+                    BorderBrush="{ThemeResource LayerStrokeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="7">
+                    <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+                        <Button
+                            x:Name="MonthViewButton"
+                            Height="26"
+                            MinWidth="26"
+                            MinHeight="26"
+                            Padding="7,2"
+                            FontSize="11"
+                            AutomationProperties.Name="月视图"
+                            Click="MonthView_Click"
+                            Style="{StaticResource SegmentButtonStyle}"
+                            Content="月" />
+                        <Button
+                            x:Name="DayViewButton"
+                            Height="26"
+                            MinWidth="26"
+                            MinHeight="26"
+                            Padding="7,2"
+                            FontSize="11"
+                            AutomationProperties.Name="日视图"
+                            Click="DayView_Click"
+                            Style="{StaticResource SegmentButtonStyle}"
+                            Content="日" />
+                    </StackPanel>
+                </Border>
+                <Button
+                    x:Name="MinimizeCalendarButton"
+                    AutomationProperties.Name="最小化"
+                    Click="MinimizeCalendar_Click"
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="最小化">
+                    <FontIcon Glyph="&#xE921;" FontSize="11" />
+                </Button>
+                <Button
+                    x:Name="MaximizeCalendarButton"
+                    AutomationProperties.Name="最大化"
+                    Click="MaximizeCalendar_Click"
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="最大化">
+                    <FontIcon x:Name="MaximizeCalendarIcon" Glyph="&#xE922;" FontSize="11" />
+                </Button>
+                <Button
+                    x:Name="CloseCalendarButton"
+                    AutomationProperties.Name="关闭日历"
+                    Click="CloseCalendar_Click"
+                    Style="{StaticResource FlatIconButtonStyle}"
+                    ToolTipService.ToolTip="关闭日历">
+                    <FontIcon Glyph="&#xE8BB;" FontSize="11" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <Grid
+            x:Name="BodyGrid"
+            Grid.Row="1"
+            Padding="12,0,12,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftColumn" Width="260" />
+                <ColumnDefinition x:Name="SideSplitterColumn" Width="11" />
+                <ColumnDefinition x:Name="RightColumn" Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!--  可拖动分隔条：左右拖动调节侧栏和日历的宽度占比  -->
+            <Grid
+                x:Name="SideSplitter"
+                Grid.Column="1"
+                Background="Transparent"
+                PointerCaptureLost="SideSplitter_PointerCaptureLost"
+                PointerEntered="SideSplitter_PointerEntered"
+                PointerExited="SideSplitter_PointerExited"
+                PointerMoved="SideSplitter_PointerMoved"
+                PointerPressed="SideSplitter_PointerPressed"
+                PointerReleased="SideSplitter_PointerReleased">
+                <Border
+                    x:Name="SideSplitterBar"
+                    Width="3"
+                    Height="40"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource LayerStrokeBrush}"
+                    CornerRadius="1.5"
+                    Opacity="0.55" />
+            </Grid>
+
+            <Border
+                x:Name="CalendarSurface"
+                Grid.Column="2"
+                Padding="8"
+                Background="{ThemeResource LayerFillSecondaryBrush}"
+                BorderBrush="{ThemeResource LayerStrokeBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <Grid Background="Transparent">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid x:Name="WeekdayRow" Margin="8,0,8,6" />
+
+                    <Grid
+                        x:Name="DaysGrid"
+                        Grid.Row="1"
+                        RowSpacing="4"
+                        ColumnSpacing="4" />
+
+                    <!--  月视图滚动时浮出的当前年月胶囊，停手后自动消失  -->
+                    <Border
+                        x:Name="ScrollMonthHintPill"
+                        Grid.Row="1"
+                        Margin="0,10,0,0"
+                        Padding="14,5,14,5"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource LayerStrokeBrush}"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            x:Name="ScrollMonthHintText"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextPrimaryBrush}" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <Grid
+                x:Name="RightDrawerHost"
+                Grid.Column="0">
+            <Grid x:Name="RightPanelGrid">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="UpperRow" Height="1*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="LowerRow" Height="1*" />
+                </Grid.RowDefinitions>
+
+                <!--  上半：当日日程 + 待办  -->
+                <Border
+                    Grid.Row="0"
+                    Padding="10,8,10,8"
+                    Background="{ThemeResource ItemCardBrush}"
+                    BorderBrush="{ThemeResource ItemCardStrokeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    RightTapped="RightPanel_RightTapped">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid>
+                            <TextBlock
+                                x:Name="SelectedDateText"
+                                Margin="0,0,30,0"
+                                VerticalAlignment="Center"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <Button
+                                Width="26"
+                                Height="26"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="在此日期新建任务"
+                                Click="NewTask_Click"
+                                Style="{StaticResource FlatIconButtonStyle}">
+                                <FontIcon Glyph="&#xE710;" FontSize="11" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer
+                            x:Name="DetailsScroll"
+                            Grid.Row="1"
+                            AllowDrop="True"
+                            VerticalScrollBarVisibility="Auto"
+                            ZoomMode="Disabled">
+                            <StackPanel x:Name="DetailsPanel" Spacing="4" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!--  可拖动分隔条：上下拖动调节日程框与倒数日框的高度  -->
+                <Grid
+                    x:Name="PanelSplitter"
+                    Grid.Row="1"
+                    Height="10"
+                    Background="Transparent"
+                    PointerCaptureLost="PanelSplitter_PointerCaptureLost"
+                    PointerEntered="PanelSplitter_PointerEntered"
+                    PointerExited="PanelSplitter_PointerExited"
+                    PointerMoved="PanelSplitter_PointerMoved"
+                    PointerPressed="PanelSplitter_PointerPressed"
+                    PointerReleased="PanelSplitter_PointerReleased">
+                    <Border
+                        Width="36"
+                        Height="3"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource LayerStrokeBrush}"
+                        CornerRadius="1.5" />
+                </Grid>
+
+                <!--  下半：倒数日  -->
+                <Border
+                    x:Name="CountdownDropZone"
+                    Grid.Row="2"
+                    Padding="10,8,10,8"
+                    AllowDrop="True"
+                    Background="{ThemeResource ItemCardBrush}"
+                    BorderBrush="{ThemeResource ItemCardStrokeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid>
+                            <TextBlock
+                                Margin="0,0,30,0"
+                                VerticalAlignment="Center"
+                                FontSize="13"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextPrimaryBrush}"
+                                Text="倒数日" />
+                            <Button
+                                x:Name="CountdownAddButton"
+                                Width="26"
+                                Height="26"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="新建倒数日"
+                                Click="NewCountdown_Click"
+                                Style="{StaticResource FlatIconButtonStyle}">
+                                <FontIcon Glyph="&#xE710;" FontSize="11" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer
+                            x:Name="CountdownScroll"
+                            Grid.Row="1"
+                            VerticalScrollBarVisibility="Auto"
+                            ZoomMode="Disabled">
+                            <StackPanel x:Name="CountdownPanel" Spacing="4" />
+                        </ScrollViewer>
+
+                        <!--  拖日程进来时浮出的提示，平时隐藏  -->
+                        <Grid
+                            x:Name="CountdownDropHint"
+                            Grid.RowSpan="2"
+                            Margin="-4"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                            <Border
+                                Background="{ThemeResource AccentBrush}"
+                                CornerRadius="6"
+                                Opacity="0.1" />
+                            <Border
+                                Padding="9,4"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource AccentBrush}"
+                                CornerRadius="10">
+                                <TextBlock
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="White"
+                                    Text="松手创建倒数日" />
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+            </Grid>
+            </Grid>
+        </Grid>
+
+        <!--  撤销浮窗：底部居中的一小条，别横穿整个窗口  -->
+        <StackPanel
+            x:Name="UndoStack"
+            Grid.RowSpan="2"
+            MaxWidth="380"
+            Margin="12,0,12,10"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Spacing="6" />
+    </Grid>
+</UserControl>
+

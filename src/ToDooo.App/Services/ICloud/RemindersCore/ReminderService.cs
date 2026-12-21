@@ -1,0 +1,496 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Reminders.Core;
+
+/// <summary>In-process iCloud engine. Cache calls remain available during network operations.</summary>
+public sealed partial class ReminderService : IAsyncDisposable
+{
+    private readonly Cache cache;
+    private readonly ICloudClient? cloudClient;
+    private readonly SyncEngine? sync;
+    private ICloudClient client => cloudClient ?? throw new CoreException("AUTH_REQUIRED", "This account only stores reminders on this PC.").WithPresentation("ErrorLocalAccountNoICloud");
+    public bool IsLocalDemo => cloudClient is null;
+    public string Account => cloudClient?.Account ?? string.Empty;
+    public bool IsAuthenticated => cloudClient?.Connected == true && !cloudClient.PendingTwoFactor;
+    private readonly SemaphoreSlim clientGate = new(1, 1);
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource backgroundLifetime = new();
+    private readonly ConcurrentDictionary<long, Task> background = new();
+    private readonly ConcurrentDictionary<long, Task> queuedWork = new();
+    private readonly object workGate = new();
+    private long nextTask;
+    private JsonObject authSnapshot;
+    private bool disposed;
+    public event Action<string, JsonElement>? EventReceived;
+    public event Action<string>? Diagnostic;
+    public ReminderService(string dataDirectory) : this(dataDirectory, new WindowsSecrets()) { }
+    internal ReminderService(string dataDirectory, ISecrets secrets, Func<HttpMessageHandler>? handlerFactory = null)
+    {
+        cache = new Cache(Path.Combine(dataDirectory, "cache.db"));
+        cloudClient = new ICloudClient((cache.Meta("apple_id") ?? "").Trim().ToLowerInvariant(), new SecretStore(secrets), handlerFactory,
+            ICloudRegion.Find(cache.Meta("icloud_region")) ?? ICloudRegion.Worldwide);
+        client.Diagnostic += message => Diagnostic?.Invoke(message);
+        authSnapshot = client.Status; sync = new(cache, client, clientGate, Emit);
+    }
+    private ReminderService(Cache localCache)
+    {
+        // This constructor never opens the iCloud cache, credential vault or HTTP client.
+        cache = localCache;
+        try { DemoAccount.Seed(cache); }
+        catch { cache.Dispose(); throw; }
+        authSnapshot = (JsonObject)J.Node(new { authenticated = true, apple_id = "demo", needs_2fa = false, restoring = false, local_only = true });
+    }
+    public static ReminderService OpenDemo(string dataDirectory, string? password)
+    {
+        DemoAccount.ValidatePassword(password);
+        return new ReminderService(new Cache(Path.Combine(dataDirectory, "demo", "cache.db")));
+    }
+    private bool QueueSync(bool full = false, bool automatic = false)
+    {
+        if (sync is null || cache.Meta("signed_out") == "1") return false;
+        // Timer and activation requests can arrive while a slow download is
+        // retrying. Manual requests and queued edits still get their own turn.
+        if (automatic && !full && sync.Running) return false;
+        Queue(ct => sync.Sync(full, ct));
+        return true;
+    }
+    private void Emit(string name, JsonNode data)
+    {
+        if (name == "sync_progress" && data.Number("processed") == 0 && data.Text("message") is { } message)
+            Diagnostic?.Invoke("sync: " + message);
+        if (name == "auth_changed" && data is JsonObject status) Volatile.Write(ref authSnapshot, (JsonObject)status.DeepClone());
+        // Subscribers cannot abort a sync by throwing from a UI event handler.
+        try { EventReceived?.Invoke(name, JsonSerializer.SerializeToElement(data)); } catch (Exception ex) { Diagnostic?.Invoke($"Event '{name}' failed: {ex.GetType().Name}"); }
+    }
+    private void Queue(Func<CancellationToken, Task> action)
+    {
+        lock (workGate)
+        {
+            if (disposed) return;
+            var backgroundToken = backgroundLifetime.Token;
+            var id = Interlocked.Increment(ref nextTask);
+            var task = Task.Run(async () =>
+            {
+                using var workLifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, backgroundToken);
+                try { await action(workLifetime.Token); }
+                catch (OperationCanceledException) when (workLifetime.IsCancellationRequested) { }
+                catch (CoreException ex) { Emit("sync_error", ex.Body); Diagnostic?.Invoke($"sync: {ex.Code}: {ex.Message}"); }
+                catch (Exception ex) { Emit("sync_error", new CoreException("ERROR", "The sync operation failed", ex.GetType().Name).WithPresentation("ErrorSyncOperationFailed").Body); Diagnostic?.Invoke($"sync failed: {ex.GetType().Name}"); }
+            });
+            background[id] = task;
+            queuedWork[id] = task;
+            _ = task.ContinueWith(_ => { background.TryRemove(id, out var ignored); queuedWork.TryRemove(id, out ignored); }, TaskScheduler.Default);
+        }
+    }
+    private async Task CancelBackgroundWorkAsync()
+    {
+        Task[] work;
+        CancellationTokenSource source;
+        lock (workGate) { source = backgroundLifetime; work = queuedWork.Values.ToArray(); }
+        await source.CancelAsync();
+        await Task.WhenAll(work);
+    }
+    private void ResumeBackgroundWork()
+    {
+        lock (workGate)
+        {
+            if (!backgroundLifetime.IsCancellationRequested) return;
+            backgroundLifetime.Dispose(); backgroundLifetime = new();
+        }
+    }
+    public Task StartAsync(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed, this);
+        if (IsLocalDemo) { Emit("ready", J.Node(new { apple_id = "demo", local_only = true })); return Task.CompletedTask; }
+        if (client.Account.Length > 0 && cache.Meta("signed_out") != "1")
+        {
+            client.Restoring = true; authSnapshot = client.Status;
+            Queue(async ct =>
+            {
+                bool restored = false;
+                foreach (var delay in new[] { 0, 5, 15, 45, 120, 300 })
+                {
+                    if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay), ct);
+                    restored = await WithClient(() => client.Restore(ct), ct);
+                    if (restored || !client.RestoreRetryable) break;
+                    client.Restoring = true; Volatile.Write(ref authSnapshot, client.Status);
+                }
+                client.Restoring = false; Emit("auth_changed", client.Status);
+                if (restored) await sync!.Sync(cache.Lists.Count == 0, ct);
+            });
+        }
+        Emit("ready", J.Node(new { apple_id = client.Account })); return Task.CompletedTask;
+    }
+    private async Task<T> WithClient<T>(Func<Task<T>> action, CancellationToken token)
+    {
+        if (IsLocalDemo) throw new CoreException("AUTH_REQUIRED", "This account only stores reminders on this PC.").WithPresentation("ErrorLocalAccountNoICloud");
+        await clientGate.WaitAsync(token);
+        try { return await action(); }
+        finally { try { Volatile.Write(ref authSnapshot, client.Status); } finally { clientGate.Release(); } }
+    }
+    public async Task<JsonElement> CallAsync(string method, JsonElement parameters, CancellationToken cancellationToken = default)
+    {
+        Task<JsonElement> call; long id;
+        lock (workGate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            id = Interlocked.Increment(ref nextTask);
+            call = CallCore(method, parameters, cancellationToken); background[id] = call;
+        }
+        try { return await call; } finally { background.TryRemove(id, out _); }
+    }
+    private async Task<JsonElement> CallCore(string method, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        var p = parameters.ValueKind == JsonValueKind.Object ? JsonNode.Parse(parameters.GetRawText())!.AsObject() : new JsonObject();
+        var result = await Dispatch(method, p, linked.Token);
+        return JsonSerializer.SerializeToElement(result);
+    }
+
+    private ICloudRegion RequestedRegion(JsonObject parameters)
+    {
+        var id = parameters.Optional("icloud_region", 16);
+        if (id is null) return client.Region;
+        return ICloudRegion.Find(id) ?? throw CoreException.Bad("Choose a supported iCloud region.").WithPresentation("ErrorInvalidICloudSignInParameters");
+    }
+
+    private async Task<JsonNode?> Dispatch(string method, JsonObject p, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        switch (method)
+        {
+            case "ping": return J.Node(new { pong = true });
+            case "auth_status":
+                var status = (JsonObject)Volatile.Read(ref authSnapshot).DeepClone(); status["signed_out"] = cache.Meta("signed_out") == "1"; status["has_cache"] = !status.Flag("signed_out") && cache.Lists.Count > 0; status["last_sync"] = cache.Meta("last_sync"); return status;
+            case "login":
+                if (IsLocalDemo) throw CoreException.Bad("Leave the local account before signing in again.").WithPresentation("ErrorLocalAccountStillActive");
+                var account = (p.Optional("apple_id", 320) ?? cache.Meta("apple_id") ?? "").Trim().ToLowerInvariant(); if (account.Length == 0) throw new CoreException("AUTH_REQUIRED", "No Apple ID provided").WithPresentation("ErrorNoAppleIDProvided");
+                if (DemoAccount.IsDemoUsername(account)) throw new CoreException("AUTH_REQUIRED", "Use the local sign-in flow for this account.").WithPresentation("ErrorLocalSignInRequired");
+                var password = p.Optional("password", 4096);
+                var login = await WithClient(async () =>
+                {
+                    var region = RequestedRegion(p);
+                    cache.SaveAccount(account, region, "ErrorSwitchAccountNeedsSyncOrCacheClear");
+                    client.SetAccount(account, region);
+                    return await client.Connect(password, cache.Settings.Flag("remember_password"), p.Flag("accept_terms"), token);
+                }, token);
+                cache.SetMeta("signed_out", null);
+                ResumeBackgroundWork();
+                QueueSync(cache.Lists.Count == 0); return login;
+            case "request_2fa": return await WithClient(() => client.RequestCode(p.Text("method") == "sms", token), token);
+            case "browser_login":
+                var browserAccount = p.Optional("apple_id", 320)?.Trim().ToLowerInvariant();
+                var browserState = p["state"] as JsonObject ?? throw CoreException.Bad("Missing Apple session.").WithPresentation("ErrorMissingAppleSession");
+                var browserLogin = await WithClient(async () =>
+                {
+                    var region = RequestedRegion(p);
+                    const string switchError = "ErrorSwitchAccountNeedsSync";
+                    return await client.ImportBrowserSession(browserAccount, browserState, token,
+                        account => cache.CheckAccountSwitch(account, region, switchError), region,
+                        (account, saveSession) => cache.SaveAccount(account, region, switchError, saveSession));
+                }, token);
+                ResumeBackgroundWork();
+                QueueSync(cache.Lists.Count == 0); return browserLogin;
+            case "submit_2fa":
+                var code = p.Required("code"); var verified = await WithClient(() => client.SubmitCode(code, token), token); cache.SetMeta("signed_out", null); ResumeBackgroundWork(); QueueSync(cache.Lists.Count == 0); return verified;
+            case "sign_out":
+                if (IsLocalDemo) { authSnapshot["authenticated"] = false; return J.Node(new { signed_out = true }); }
+                // Restoration and full-history sync can hold the account gate
+                // across slow HTTP calls. Cancel them before waiting to sign out.
+                await CancelBackgroundWorkAsync();
+                await WithClient(() => { client.SignOut(); cache.SetMeta("signed_out", "1"); return Task.FromResult(true); }, token);
+                if (p.Flag("purge")) cache.SetMeta("sync_cursor", null); return J.Node(new { signed_out = true });
+            case "unsynced_reminders": return cache.UnsyncedReminders();
+            case "discard_unsynced":
+                if (IsLocalDemo) throw CoreException.Bad("Local-account reminders have no iCloud copy to restore.").WithPresentation("ErrorLocalAccountCannotRestore");
+                if (!p.Flag("confirmed")) throw CoreException.Bad("Confirm which unsynced changes to discard.").WithPresentation("ErrorDiscardNeedsConfirmation");
+                if (p["targets"] is not JsonArray targets) throw CoreException.Bad("Select the reminders to discard.").WithPresentation("ErrorDiscardNoSelection");
+                await CancelBackgroundWorkAsync();
+                try
+                {
+                    var selected = cache.ValidateDiscard(targets);
+                    var ids = selected.Select(row => row.Text("cloud_id")).OfType<string>().ToArray();
+                    var snapshots = ids.Length == 0 ? new Dictionary<string, JsonObject?>()
+                        : await WithClient(() => client.RecoverySnapshots(ids, token), token);
+                    token.ThrowIfCancellationRequested();
+                    return cache.DiscardUnsynced(targets, snapshots, token);
+                }
+                finally { ResumeBackgroundWork(); }
+            case "clear_cache":
+                if (IsLocalDemo) throw CoreException.Bad("Local-account reminders are stored only on this PC and are not a downloadable cache.").WithPresentation("ErrorLocalAccountCannotClearCache");
+                await CancelBackgroundWorkAsync();
+                try
+                {
+                    return await WithClient(() =>
+                    {
+                        return Task.FromResult(cache.Clear(p.Flag("discard_pending")));
+                    }, token);
+                }
+                finally
+                {
+                    ResumeBackgroundWork();
+                    if (!lifetime.IsCancellationRequested) await StartAsync(lifetime.Token);
+                }
+            case "lists": return cache.Lists;
+            case "id_aliases":
+                return new JsonObject(cache.Query("SELECT substr(key,10) AS id,value FROM meta WHERE key GLOB 'id_alias:*'").Select(r => KeyValuePair.Create<string, JsonNode?>(r.Required("id"), r["value"]?.DeepClone())));
+            case "reminders": return cache.Reminders(p);
+            case "reminder": return cache.Reminder(cache.ResolveId(p.Required("id")));
+            case "tags": return cache.Tags;
+            case "create_tag":
+                var tagResult = cache.Transaction(() => AddTag(p.Required("id"), p.Required("name", 256)));
+                QueueSync(); return tagResult;
+            case "smart_counts": return cache.Counts;
+            case "settings": return cache.Settings;
+            case "set_settings": return cache.SetSettings(p);
+            case "create_reminder":
+                var r = new JsonObject { ["id"] = "local/" + Guid.NewGuid(), ["list_id"] = p.Required("list_id"), ["title"] = p.Optional("title", 4096) ?? "", ["description"] = p.Optional("description", 100000) ?? "", ["due_date"] = TimeUtil.Normalize(p["due_date"], p.Flag("all_day")), ["priority"] = p.Number("priority"), ["completed"] = false, ["flagged"] = p.Flag("flagged"), ["all_day"] = p.Flag("all_day"), ["created"] = TimeUtil.Now, ["modified"] = TimeUtil.Now };
+                r["recurrence"] = Recurrence.Validate(p["recurrence"], r.Text("due_date"));
+                r["cloud_id"] = "Reminder/" + Guid.NewGuid().ToString().ToUpperInvariant();
+                r["recurrence_id"] = Guid.NewGuid().ToString().ToUpperInvariant();
+                var createTags = p.ContainsKey("tags") ? ReminderTags.Names(p["tags"]) : [];
+                cache.Transaction(() =>
+                {
+                    if (p.ContainsKey("parent_id") && p["parent_id"] is not null)
+                    {
+                        var parentId = cache.ResolveId(p.Required("parent_id"));
+                        var parent = cache.Reminder(parentId);
+                        if (parent is null || parent.Flag("deleted") || parent.Flag("completed")) throw CoreException.Bad("Choose an unfinished parent task.").WithPresentation("ErrorSubtaskParentMustBeUnfinished");
+                        if (parent.Text("list_id") != r.Text("list_id")) throw CoreException.Bad("A subtask must use its parent's list.").WithPresentation("ErrorSubtaskListMismatch");
+                        r["parent_id"] = parentId;
+                    }
+                    cache.Upsert(r, !IsLocalDemo); if (!IsLocalDemo) cache.Enqueue(r.Required("id"), "create", r, null);
+                    SaveTags(r.Required("id"), createTags, null);
+                    return true;
+                }); QueueSync(); return cache.Reminder(r.Required("id"));
+            case "reorder_reminders":
+                var listId = p.Required("list_id");
+                if (p["ids"] is not JsonArray orderIds || orderIds.Any(id => id is not JsonValue text || !text.TryGetValue<string>(out var value) || value.Length == 0)
+                    || orderIds.Select(id => id!.ToString()).Distinct(StringComparer.Ordinal).Count() != orderIds.Count)
+                    throw CoreException.Bad("Reminder order must contain unique reminder identifiers.").WithPresentation("ErrorInvalidReminderOrder");
+                var listRecord = await WithClient(() => client.SetListReminderOrder(listId, (JsonArray)orderIds.DeepClone(), token), token);
+                cache.ApplyRecords(new JsonArray(listRecord.DeepClone()));
+                var settings = cache.Settings;
+                var orders = settings["reminder_order"] as JsonObject ?? new JsonObject();
+                orders[listId] = orderIds.DeepClone();
+                cache.SetSettings(new JsonObject { ["reminder_order"] = orders.DeepClone() });
+                return J.Node(new { ok = true, list_id = listId, reminder_ids = orderIds.DeepClone() });
+            case "update_reminder": return LocalChange(p, "update");
+            case "delete_reminder": return LocalChange(p, "delete");
+            case "restore_reminder": return LocalChange(p, "restore");
+            case "sync": return J.Node(new { queued = QueueSync(p.Flag("full"), p.Flag("automatic")), local_only = IsLocalDemo });
+            case "calendar_service_url":
+                if (IsLocalDemo) throw new CoreException("AUTH_REQUIRED", "Not signed in to iCloud").WithPresentation("ErrorNotSignedInToICloud");
+                return await WithClient(() => Task.FromResult<JsonNode>(J.Node(new { url = client.CalendarServiceUrl })), token);
+            case "calendar_request":
+                if (IsLocalDemo) throw new CoreException("AUTH_REQUIRED", "Not signed in to iCloud").WithPresentation("ErrorNotSignedInToICloud");
+                return await WithClient(() => client.CalendarRequest(
+                    p.Required("method"), p.Required("url"), p.Optional("body", 32 * 1024 * 1024),
+                    p.Optional("content_type", 256), p.Optional("accept", 512),
+                    p["headers"] as JsonObject, token), token);
+            case "sync_status": return J.Node(new { running = sync?.Running ?? false, local_only = IsLocalDemo, last_sync = cache.Meta("last_sync"), has_cursor = cache.Meta("sync_cursor") is not null, pending_pushes = cache.PendingCount, conflicts = cache.Conflicts.Count, sync_minutes = cache.Settings.Number("sync_minutes", 1) });
+            case "conflicts": return cache.Conflicts;
+            case "resolve_conflict":
+                var conflictId = p.Number("id", -1); if (conflictId < 0) throw CoreException.Bad("missing conflict id").WithPresentation("ErrorMissingConflictId");
+                var conflict = cache.Conflicts.FirstOrDefault(c => c.Number("id") == conflictId);
+                if (p.Text("keep") == "local" && conflict?["local"] is JsonObject local)
+                {
+                    var patch = new JsonObject { ["id"] = conflict.Required("reminder_id") };
+                    foreach (var f in Cache.EditFields)
+                        if (local.ContainsKey(f) && (f != "recurrence" || local.Flag("recurrence_edit"))) patch[f] = local[f]?.DeepClone();
+                    if (local.Flag("tags_edit")) patch["tags"] = local["tags"]?.DeepClone();
+                    LocalChange(patch, "update");
+                }
+                cache.Execute("UPDATE conflicts SET resolved=1 WHERE id=@p0", conflictId); return J.Node(new { resolved = conflictId });
+            case "due_notifications": return Notifications(p);
+            case "shutdown": return J.Node(new { bye = true });
+            default: throw new CoreException("NO_METHOD", $"unknown method '{method}'").WithPresentation("ErrorUnknownMethod", method);
+        }
+    }
+    private JsonNode LocalChangeOne(JsonObject p, string operation)
+    {
+        var id = cache.ResolveId(p.Required("id")); JsonObject? result = null;
+        {
+            var current = cache.Reminder(id) ?? throw CoreException.Bad($"No such reminder: {id}").WithPresentation("ErrorNoSuchReminder", id); var fields = new JsonObject();
+            var tags = p.ContainsKey("tags") ? ReminderTags.Names(p["tags"]) : null;
+            if (operation is "delete" or "restore") fields["deleted"] = operation == "delete";
+            if (operation == "restore" && current.Text("parent_id") is { } restoreParentId)
+            {
+                var parent = cache.Reminder(restoreParentId);
+                if (parent is null || parent.Flag("deleted") || parent.Text("list_id") != current.Text("list_id")) fields["parent_id"] = null;
+            }
+            if (operation is not ("delete" or "restore"))
+            {
+                if (p.ContainsKey("list_id"))
+                {
+                    var listId = p.Required("list_id");
+                    if (listId != current.Text("list_id"))
+                    {
+                        if (!cache.Lists.Any(list => list.Text("id") == listId && !list.Flag("is_group")))
+                            throw CoreException.Bad("Choose an existing reminder list.").WithPresentation("ErrorReminderListUnavailable");
+                        fields["list_id"] = listId;
+                        if (current.Text("parent_id") is { } parentId && cache.Reminder(parentId).Text("list_id") != listId)
+                            fields["parent_id"] = null;
+                    }
+                }
+                if (p.ContainsKey("parent_id"))
+                {
+                    var requestedParent = p.Optional("parent_id", 2048);
+                    if (requestedParent != current.Text("parent_id") && !(requestedParent is null && fields.ContainsKey("parent_id")))
+                        throw CoreException.Bad("Create a subtask from its parent task. Changing a task's parent is not supported.").WithPresentation("ErrorSubtaskReparentingUnsupported");
+                }
+                foreach (var (key, max) in new[] { ("title", 4096), ("description", 100000) }) if (p.Optional(key, max) is { } value) fields[key] = value;
+                foreach (var key in new[] { "priority", "completed", "flagged", "all_day" }) if (p.ContainsKey(key)) fields[key] = p[key]?.DeepClone();
+                var allDay = fields.ContainsKey("all_day") ? fields.Flag("all_day") : current.Flag("all_day");
+                if (p.ContainsKey("due_date")) fields["due_date"] = TimeUtil.Normalize(p["due_date"], allDay);
+                else if (p.ContainsKey("all_day") && allDay && current.Text("due_date") is { } raw) fields["due_date"] = TimeUtil.Normalize(JsonValue.Create(raw), true);
+                var due = fields.ContainsKey("due_date") ? fields.Text("due_date") : current.Text("due_date");
+                if (p.ContainsKey("recurrence"))
+                {
+                    if (fields.Flag("completed")) throw CoreException.Bad("Save the repeat change before completing this reminder.").WithPresentation("ErrorSaveRepeatChangeBeforeCompletion");
+                    if (current["recurrence"] is JsonObject existing && existing.Property("supported") is not null && !existing.Flag("supported"))
+                        throw CoreException.Bad("Edit this custom repeat on an Apple device to preserve its schedule.").WithPresentation("EditCustomRepeatOnAppleDevice");
+                    fields["recurrence"] = Recurrence.Validate(p["recurrence"], due);
+                    fields["recurrence_id"] = Guid.NewGuid().ToString().ToUpperInvariant();
+                    if (fields["recurrence"] is null) fields["recurrence_ids"] = new JsonArray();
+                }
+                var effectiveRepeat = fields.ContainsKey("recurrence") ? fields["recurrence"] : current["recurrence"];
+                if (effectiveRepeat is not null)
+                {
+                    if (fields.ContainsKey("due_date") && fields["due_date"] is null) throw CoreException.Bad("A repeating reminder needs a due date.").WithPresentation("ErrorRepeatNeedsDueDate");
+                    if (fields.Flag("completed") && effectiveRepeat.Property("supported")?.ToString() == "false")
+                        throw CoreException.Bad("Complete this custom repeat on an Apple device to preserve its schedule.").WithPresentation("ErrorCustomRepeatOnAppleDevice");
+                }
+                if (fields.Flag("completed"))
+                {
+                    if (current.Flag("completed")) fields.Remove("completed");
+                    else fields["completion_id"] = "Reminder/" + Guid.NewGuid().ToString().ToUpperInvariant();
+                }
+            }
+            if (IsLocalDemo && fields.Flag("completed") && current["recurrence"] is JsonObject localRepeat && current.Text("due_date") is { } localDue)
+            {
+                var next = Recurrence.Next(new JsonObject { ["fields"] = Recurrence.Fields(id, localRepeat) }, localDue, current.Text("time_zone"), DateTimeOffset.UtcNow);
+                if (next is not null)
+                {
+                    var occurrence = (JsonObject)current.DeepClone(); occurrence["id"] = fields.Required("completion_id");
+                    occurrence["completed"] = true; occurrence["completed_date"] = TimeUtil.Now; occurrence["recurrence"] = null; occurrence["recurrence_ids"] = new JsonArray();
+                    cache.Upsert(occurrence); fields["completed"] = false; fields["due_date"] = next;
+                }
+            }
+            cache.Edit(id, fields, dirty: !IsLocalDemo);
+            if (IsLocalDemo && fields.ContainsKey("completed")) cache.Execute("UPDATE reminders SET completed_date=@p0 WHERE id=@p1", fields.Flag("completed") ? TimeUtil.Now : null, id);
+            if (!IsLocalDemo && fields.Count > 0) cache.Enqueue(id, operation == "delete" ? "delete" : "update", operation == "delete" ? new JsonObject() : fields, current.Text("change_tag"));
+            if (tags is not null) SaveTags(id, tags, current.Text("change_tag"));
+            result = cache.Reminder(id);
+        }
+        return operation == "delete" ? J.Node(new { deleted = id }) : result!;
+    }
+    private JsonObject AddTag(string id, string rawName)
+    {
+        id = cache.ResolveId(id);
+        var current = cache.Reminder(id) ?? throw CoreException.Bad("Select a reminder before adding a tag.");
+        var names = ReminderTags.Names(new JsonArray(rawName));
+        SaveTags(id, current.Array("tags").Select(tag => tag!.ToString())
+            .Concat(names)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray(), current.Text("change_tag"));
+        return cache.Reminder(id)!;
+    }
+
+    // Called inside the same SQLite transaction as the task edit. Each tag
+    // identity is allocated once and survives offline edits and lost replies.
+    private void SaveTags(string id, string[] names, string? baseTag)
+    {
+        var previous = cache.Query("SELECT id,name FROM tags WHERE reminder_id=@p0 ORDER BY name", id);
+        if (previous.Select(tag => tag!.Required("name")).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(names))
+        {
+            return;
+        }
+
+        var tags = new JsonArray(names.Select(name =>
+        {
+            var existing = previous.FirstOrDefault(tag =>
+                string.Equals(tag.Text("name"), name, StringComparison.OrdinalIgnoreCase));
+            return (JsonNode)new JsonObject
+            {
+                ["id"] = existing?.Required("id") ?? "Hashtag/" + Guid.NewGuid().ToString().ToUpperInvariant(),
+                ["name"] = existing?.Required("name") ?? name,
+            };
+        }).ToArray());
+        cache.ReplaceTagsInTransaction(id, tags);
+        if (!IsLocalDemo)
+        {
+            cache.Execute("UPDATE reminders SET dirty=1 WHERE id=@p0", id);
+            cache.Enqueue(id, "tags", new JsonObject
+            {
+                ["tags"] = tags.DeepClone(),
+                ["previous_ids"] = new JsonArray(previous
+                    .Select(tag => JsonValue.Create(tag!.Text("id")))
+                    .ToArray()),
+            }, baseTag);
+        }
+    }
+    private JsonNode Notifications(JsonObject p)
+    {
+        var settings = cache.Settings; var toasts = new JsonArray(); var ids = new JsonArray();
+        if (cache.Meta("signed_out") == "1" || !settings.Flag("notifications_enabled")) return new JsonObject { ["toasts"] = toasts, ["notified_ids"] = ids };
+        var now = p.Text("now") is { } raw ? TimeUtil.Parse(raw) : DateTimeOffset.UtcNow;
+        var cutoff = now.AddMinutes(-Math.Clamp(p.Number("stale_after_minutes", settings.Number("stale_after_minutes", 60)), 1, 1440));
+        var due = cache.Query("SELECT * FROM reminders WHERE deleted=0 AND completed=0 AND notified=0 AND due_date IS NOT NULL AND due_date<=@p0 ORDER BY due_date", TimeUtil.Iso(now)); var missed = new List<JsonNode>(); var fresh = new List<JsonNode>();
+        foreach (var r in due.OfType<JsonObject>()) { var alert = TimeUtil.NotifyAt(r.Required("due_date"), r.Flag("all_day")); if (alert > now) continue; (alert < cutoff ? missed : fresh).Add(r); }
+        static JsonNode Summary(List<JsonNode> reminders, bool missed)
+        {
+            var names = reminders.Take(3).Select(r => r.Text("title")).Where(s => !string.IsNullOrEmpty(s)).ToArray();
+            var count = reminders.Count;
+            var title = (missed, count) switch
+            {
+                (true, 1) => "1 reminder was due while you were away",
+                (true, _) => $"{count} reminders were due while you were away",
+                _ => $"{count} reminders are due"
+            };
+            return J.Node(new
+            {
+                title,
+                body = string.Join(", ", names) + (missed && count > 3 ? $", and {count - 3} more" : ""),
+                reminder_id = (string?)null, kind = "summary", summary_kind = missed ? "missed" : "due", count, names
+            });
+        }
+        if (missed.Count > 0) toasts.Add(Summary(missed, true));
+        if (fresh.Count > Math.Clamp(p.Number("max_individual", settings.Number("max_individual_toasts", 3)), 1, 10))
+            toasts.Add(Summary(fresh, false));
+        else foreach (var reminder in fresh)
+        {
+            var rawTitle = reminder.Text("title");
+            var dueAt = TimeZoneInfo.ConvertTime(TimeUtil.Parse(reminder.Required("due_date")), TimeUtil.Zone());
+            var allDay = reminder.Flag("all_day");
+            toasts.Add(J.Node(new
+            {
+                title = string.IsNullOrEmpty(rawTitle) ? "Reminder" : rawTitle,
+                body = allDay ? dueAt.ToString("ddd dd MMM") : $"{dueAt:ddd dd MMM}, {dueAt:t}",
+                reminder_id = reminder.Text("id"), kind = "reminder", raw_title = rawTitle, due_at = dueAt, all_day = allDay
+            }));
+        }
+        foreach (var r in missed.Concat(fresh)) { ids.Add(r.Text("id")); cache.Execute("UPDATE reminders SET notified=1 WHERE id=@p0", r.Text("id")); }
+        return new JsonObject { ["toasts"] = toasts, ["notified_ids"] = ids };
+    }
+    public async ValueTask DisposeAsync()
+    {
+        Task[] work;
+        lock (workGate) { if (disposed) return; disposed = true; work = background.Values.ToArray(); }
+        await lifetime.CancelAsync();
+        // Failed direct calls have already reached their callers. Their failure
+        // must not prevent disposal of the cache or HTTP client.
+        try { await Task.WhenAll(work); } catch (Exception) { }
+        await clientGate.WaitAsync();
+        try
+        {
+            try { if (cloudClient?.Connected == true) cloudClient.Persist(); }
+            finally { cloudClient?.Dispose(); cache.Dispose(); }
+        }
+        finally { clientGate.Release(); }
+        lifetime.Dispose(); backgroundLifetime.Dispose(); clientGate.Dispose();
+    }
+}

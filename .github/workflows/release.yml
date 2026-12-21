@@ -1,0 +1,101 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Verify version matches tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $text = Get-Content "src/ToDooo.App/ToDooo.csproj" -Raw
+          if ($text -notmatch "<Version>([^<]+)</Version>") { throw "Version not found in csproj" }
+          if ($Matches[1] -ne $tag) {
+            throw "csproj Version '$($Matches[1])' does not match tag '$tag'. Run scripts/release.ps1 first."
+          }
+
+      - name: Test
+        run: dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
+
+      - name: Publish
+        run: dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64 -o out/publish
+
+      - name: Publish CLI
+        run: >
+          dotnet publish src/ToDooo.Cli/ToDooo.Cli.csproj
+          -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+          -o out/publish/cli
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $publish = "out/publish"
+          $stage = Join-Path $env:RUNNER_TEMP "stage"
+          $stageApp = Join-Path $stage "ToDooo"
+          New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
+          Copy-Item -Path (Join-Path $publish "*") -Destination $stageApp -Recurse -Force
+          $zip = "ToDooo-$version-win-x64.zip"
+          Compress-Archive -Path $stageApp -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          Set-Content -Path "$zip.sha256" -Value $hash -Encoding ASCII
+          Write-Host "Package: $zip ($hash)"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          choco install innosetup --no-progress -y | Out-Null
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC not found" }
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\out\publish" "installer\ToDooo.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "publish\ToDooo-$version-setup.exe"
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          Set-Content -Path "$setup.sha256" -Value $hash -Encoding ASCII
+          Write-Host "Installer: $setup ($hash)"
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $assets = @(
+            "ToDooo-$version-win-x64.zip",
+            "publish\ToDooo-$version-setup.exe"
+          )
+          $lines = foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) { throw "missing $asset" }
+            $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            # sha256sum 格式：hash + 两个空格 + 文件名。应用内更新会按文件名挑自己那一行。
+            "$hash  $(Split-Path -Leaf $asset)"
+          }
+          Set-Content -Path "SHA256SUMS.txt" -Value $lines -Encoding ASCII
+          Get-Content "SHA256SUMS.txt"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          # 正文来自 release.ps1 从 CHANGELOG.md 抽出的这一节，别再让 GitHub 从
+          # 只有 "release: vX" 的提交里瞎编。
+          body_path: RELEASE_NOTES.md
+          files: |
+            ToDooo-*-win-x64.zip
+            ToDooo-*-win-x64.zip.sha256
+            publish/ToDooo-*-setup.exe
+            publish/ToDooo-*-setup.exe.sha256
+            SHA256SUMS.txt
+          generate_release_notes: true
