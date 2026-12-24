@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  verify:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,111 +43,135 @@ jobs:
       - name: Test
         run: dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
 
-      - name: Publish x64
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            rid: win-x64
+            platform: x64
+            installer_args: ""
+          - arch: arm64
+            rid: win-arm64
+            platform: ARM64
+            installer_args: "/DArm64 /DArch=arm64"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Publish app
         run: >
           dotnet publish src/ToDooo.App/ToDooo.csproj
-          -c Release -r win-x64 --self-contained true
-          -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
-          -o out/publish/x64
+          -c Release -r ${{ matrix.rid }} --self-contained true
+          -p:Platform=${{ matrix.platform }} -p:WindowsAppSDKSelfContained=true
+          -o out/publish/${{ matrix.arch }}
 
-      - name: Publish ARM64
-        run: >
-          dotnet publish src/ToDooo.App/ToDooo.csproj
-          -c Release -r win-arm64 --self-contained true
-          -p:Platform=ARM64 -p:WindowsAppSDKSelfContained=true
-          -o out/publish/arm64
-
-      - name: Publish CLI x64
+      - name: Publish CLI
         run: >
           dotnet publish src/ToDooo.Cli/ToDooo.Cli.csproj
-          -c Release -r win-x64 --self-contained
+          -c Release -r ${{ matrix.rid }} --self-contained
           -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
-          -o out/publish/x64/cli
+          -o out/publish/${{ matrix.arch }}/cli
 
-      - name: Publish CLI ARM64
-        run: >
-          dotnet publish src/ToDooo.Cli/ToDooo.Cli.csproj
-          -c Release -r win-arm64 --self-contained
-          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false
-          -o out/publish/arm64/cli
+      - name: Verify CLI version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $cli = "out/publish/${{ matrix.arch }}/cli/td.exe"
+          $actual = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $cli)).FileVersion
+          if ($actual -ne "$version.0") {
+            throw "CLI version mismatch: expected $version.0, got $actual"
+          }
 
       - name: Package
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
-          foreach ($rid in @("win-x64", "win-arm64")) {
-            $arch = if ($rid -eq "win-arm64") { "arm64" } else { "x64" }
-            $publish = Join-Path "out/publish" $arch
-            $stage = Join-Path $env:RUNNER_TEMP "stage-$rid"
-            $stageApp = Join-Path $stage "ToDooo"
-            if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-            New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
-            Copy-Item -Path (Join-Path $publish "*") -Destination $stageApp -Recurse -Force
-            $zip = "ToDooo-$version-$rid.zip"
-            Compress-Archive -Path $stageApp -DestinationPath $zip -Force
-            $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-            Set-Content -Path "$zip.sha256" -Value $hash -Encoding ASCII
-            Write-Host "Package: $zip ($hash)"
-          }
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          $rid = "${{ matrix.rid }}"
+          $publish = Join-Path "out/publish" "${{ matrix.arch }}"
+          $stage = Join-Path $env:RUNNER_TEMP "stage-$rid"
+          $stageApp = Join-Path $stage "ToDooo"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
+          Copy-Item -Path (Join-Path $publish "*") -Destination $stageApp -Recurse -Force
+          $zip = "ToDooo-$version-$rid.zip"
+          Compress-Archive -Path $stageApp -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          Set-Content -Path "$zip.sha256" -Value $hash -Encoding ASCII
+          Copy-Item -Path $zip, "$zip.sha256" -Destination artifacts
+          Write-Host "Package: $zip ($hash)"
 
-      - name: Build installers
+      - name: Build installer
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
           choco install innosetup --no-progress -y | Out-Null
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC not found" }
-          $builds = @(
-            @{ Source = "$PWD\out\publish\x64"; Args = @() },
-            @{ Source = "$PWD\out\publish\arm64"; Args = @("/DArm64", "/DArch=arm64") }
-          )
-          foreach ($build in $builds) {
-            $isccArgs = @("/DAppVersion=$version", "/DSourceDir=$($build.Source)") + $build.Args + @("installer\ToDooo.iss")
-            & $iscc @isccArgs
-            if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          }
-          foreach ($setup in @(
-            "publish\ToDooo-$version-setup.exe",
-            "publish\ToDooo-$version-arm64-setup.exe"
-          )) {
-            if (-not (Test-Path $setup)) { throw "missing $setup" }
-            $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
-            Set-Content -Path "$setup.sha256" -Value $hash -Encoding ASCII
-            Write-Host "Installer: $setup ($hash)"
-          }
+          $source = Join-Path $PWD "out\publish\${{ matrix.arch }}"
+          $extraArgs = @("${{ matrix.installer_args }}".Trim() -split '\s+' | Where-Object { $_ })
+          $isccArgs = @("/DAppVersion=$version", "/DSourceDir=$source") + $extraArgs + @("installer\ToDooo.iss")
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $suffix = if ("${{ matrix.arch }}" -eq "arm64") { "-arm64" } else { "" }
+          $setup = Join-Path publish "ToDooo-$version$suffix-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer not produced for ${{ matrix.arch }}" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          $shaPath = $setup + ".sha256"
+          Set-Content -Path $shaPath -Value $hash -Encoding ASCII
+          Copy-Item -Path $setup, $shaPath -Destination artifacts
+          Write-Host "Installer: $(Split-Path -Leaf $setup) ($hash)"
+
+      - name: Upload architecture assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs:
+      - verify
+      - build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download architecture assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
 
       - name: Checksums
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
-          $assets = @(
-            "ToDooo-$version-win-x64.zip",
-            "ToDooo-$version-win-arm64.zip",
-            "publish\ToDooo-$version-setup.exe",
-            "publish\ToDooo-$version-arm64-setup.exe"
-          )
+          $assets = @(Get-ChildItem "release-assets" -File |
+            Where-Object { $_.Extension -in @(".zip", ".exe") } |
+            Sort-Object Name)
+          if ($assets.Count -ne 4) { throw "Expected 4 binary assets, got $($assets.Count)" }
           $lines = foreach ($asset in $assets) {
-            if (-not (Test-Path $asset)) { throw "missing $asset" }
-            $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hash = (Get-FileHash $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             # sha256sum 格式：hash + 两个空格 + 文件名。应用内更新会按文件名挑自己那一行。
-            "$hash  $(Split-Path -Leaf $asset)"
+            "$hash  $($asset.Name)"
           }
-          Set-Content -Path "SHA256SUMS.txt" -Value $lines -Encoding ASCII
-          Get-Content "SHA256SUMS.txt"
+          $manifest = "release-assets\SHA256SUMS.txt"
+          Set-Content -Path $manifest -Value $lines -Encoding ASCII
+          Get-Content $manifest
 
       - uses: softprops/action-gh-release@v2
         with:
           # 正文来自 release.ps1 从 CHANGELOG.md 抽出的这一节，别再让 GitHub 从
           # 只有 "release: vX" 的提交里瞎编。
           body_path: RELEASE_NOTES.md
-          files: |
-            ToDooo-${{ steps.meta.outputs.version }}-win-x64.zip
-            ToDooo-${{ steps.meta.outputs.version }}-win-x64.zip.sha256
-            ToDooo-${{ steps.meta.outputs.version }}-win-arm64.zip
-            ToDooo-${{ steps.meta.outputs.version }}-win-arm64.zip.sha256
-            publish/ToDooo-${{ steps.meta.outputs.version }}-setup.exe
-            publish/ToDooo-${{ steps.meta.outputs.version }}-setup.exe.sha256
-            publish/ToDooo-${{ steps.meta.outputs.version }}-arm64-setup.exe
-            publish/ToDooo-${{ steps.meta.outputs.version }}-arm64-setup.exe.sha256
-            SHA256SUMS.txt
+          files: release-assets/*
           generate_release_notes: true
