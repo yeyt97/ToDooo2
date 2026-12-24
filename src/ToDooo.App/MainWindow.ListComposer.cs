@@ -22,7 +22,6 @@ public sealed partial class MainWindow
         Opening,
         Editing,
         Collapsing,
-        Syncing,
         Success,
         Closing,
     }
@@ -53,12 +52,6 @@ public sealed partial class MainWindow
     private TabComposerPhase _tabComposerPhase = TabComposerPhase.Closed;
     private TabComposerMotion _tabComposerMotion = TabComposerMotion.None;
     private TodoItem? _tabAddPendingItem;
-    private bool _tabAddSyncFinished;
-    private bool _tabAddSyncFailed;
-    private DateTime _tabAddSpinnerReadyAt;
-    private int _tabAddSyncCheckVersion;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _tabAddSuccessTimer;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _tabAddSyncTimeoutTimer;
 
     private void AppleListGroup_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -300,6 +293,7 @@ public sealed partial class MainWindow
             });
             box.Text = string.Empty;
             UpdateFilterVisuals();
+            ScrollTodoListToEnd();
         }
 
         if (keepOpen && header.ListAddActive && header.ShowListHeader)
@@ -343,8 +337,7 @@ public sealed partial class MainWindow
             ViewModel.SelectCloudList(first.Id);
         }
 
-        if (_tabComposerPhase is TabComposerPhase.Collapsing or
-            TabComposerPhase.Syncing or TabComposerPhase.Success)
+        if (_tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
         {
             return;
         }
@@ -492,6 +485,7 @@ public sealed partial class MainWindow
         {
             ViewModel.AddItem(item);
             UpdateFilterVisuals();
+            ScrollTodoListToEnd();
             _tabAddBox = TabAddBox;
             DispatcherQueue.TryEnqueue(FocusTabAddBox);
             return;
@@ -508,14 +502,7 @@ public sealed partial class MainWindow
 
     private void BeginTabAddSubmission(TodoItem item)
     {
-        CancelTabAddSuccessTimer();
-        CancelTabAddSyncTimeout();
-        StopTabAddSpinner();
         _tabAddPendingItem = item;
-        _tabAddSyncFinished = false;
-        _tabAddSyncFailed = false;
-        _tabAddSyncCheckVersion++;
-        TabAddSyncGlyph.Opacity = 0;
         TabAddPlus.Opacity = 0;
         TabAddBox.IsReadOnly = true;
         TabAddContent.IsHitTestVisible = false;
@@ -531,16 +518,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (_tabComposerPhase is TabComposerPhase.Collapsing or
-            TabComposerPhase.Syncing or TabComposerPhase.Success)
+        if (_tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
         {
             FinishTabComposerImmediately();
             return;
         }
 
-        CancelTabAddSuccessTimer();
-        CancelTabAddSyncTimeout();
-        StopTabAddSpinner();
         _tabAddBox = null;
         if (TabAddBox.Text.Length > 0)
         {
@@ -553,10 +536,10 @@ public sealed partial class MainWindow
 
     private void FinishTabComposerImmediately()
     {
-        CommitPendingTabAddItem();
-        CancelTabAddSuccessTimer();
-        CancelTabAddSyncTimeout();
-        StopTabAddSpinner();
+        if (_tabAddPendingItem is not null)
+        {
+            CommitPendingTabAddItem();
+        }
         CancelTabAddSuccessBurst();
         StopTabComposerMotion();
 
@@ -607,124 +590,11 @@ public sealed partial class MainWindow
         TabAddContent.IsHitTestVisible = false;
         TabAddPlus.Opacity = 1;
         TabAddCheckGlyph.Opacity = 0;
-        TabAddSyncGlyph.Opacity = 0;
         TabAddBox.IsReadOnly = false;
         TabAddSaveButton.Width = 34;
         TabAddSaveButton.Height = 34;
         TabAddSaveButton.Margin = new Thickness(0, 0, 4, 0);
         TabAddSaveButton.IsHitTestVisible = true;
-    }
-
-    private async void CompletePendingTabAddFromSync(bool success)
-    {
-        var pendingItem = _tabAddPendingItem;
-        if (pendingItem is null ||
-            _tabComposerPhase is not (TabComposerPhase.Collapsing or TabComposerPhase.Syncing))
-        {
-            return;
-        }
-
-        var checkVersion = ++_tabAddSyncCheckVersion;
-        _tabAddSyncFinished = true;
-        _tabAddSyncFailed = !success;
-        if (success)
-        {
-            try
-            {
-                var status = await AppleRepository.Service.CallAsync("sync_status");
-                var pendingPushes = status?["pending_pushes"]?.GetValue<int>() ?? 0;
-                if (pendingPushes > 0)
-                {
-                    if (checkVersion == _tabAddSyncCheckVersion &&
-                        ReferenceEquals(_tabAddPendingItem, pendingItem))
-                    {
-                        _tabAddSyncFinished = false;
-                    }
-
-                    return;
-                }
-            }
-            catch
-            {
-                // 状态读取失败时沿用同步事件，避免按钮一直停在转圈状态。
-            }
-        }
-
-        if (checkVersion != _tabAddSyncCheckVersion ||
-            !ReferenceEquals(_tabAddPendingItem, pendingItem) ||
-            _tabComposerPhase is not (TabComposerPhase.Collapsing or TabComposerPhase.Syncing))
-        {
-            return;
-        }
-
-        if (_tabComposerPhase == TabComposerPhase.Syncing)
-        {
-            ScheduleTabAddSuccessIfReady();
-        }
-    }
-
-    private void ScheduleTabAddSuccessIfReady()
-    {
-        if (_tabComposerPhase != TabComposerPhase.Syncing ||
-            !_tabAddSyncFinished ||
-            _tabAddSuccessTimer is not null)
-        {
-            return;
-        }
-
-        var remaining = _tabAddSpinnerReadyAt - DateTime.UtcNow;
-        if (remaining <= TimeSpan.Zero)
-        {
-            BeginTabAddSuccess();
-            return;
-        }
-
-        var timer = _dispatcher.CreateTimer();
-        _tabAddSuccessTimer = timer;
-        timer.Interval = remaining;
-        timer.IsRepeating = false;
-        timer.Tick += (sender, _) =>
-        {
-            sender.Stop();
-            if (ReferenceEquals(_tabAddSuccessTimer, sender))
-            {
-                _tabAddSuccessTimer = null;
-            }
-
-            BeginTabAddSuccess();
-        };
-        timer.Start();
-    }
-
-    private void BeginTabAddSuccess()
-    {
-        CancelTabAddSuccessTimer();
-        CancelTabAddSyncTimeout();
-        if (_tabComposerPhase != TabComposerPhase.Syncing || _tabAddPendingItem is null)
-        {
-            return;
-        }
-
-        StopTabAddSpinner();
-        if (_tabAddSyncFailed)
-        {
-            CommitPendingTabAddItem();
-            CloseTabComposerAfterFailure();
-            return;
-        }
-
-        _tabComposerPhase = TabComposerPhase.Success;
-        CommitPendingTabAddItem();
-        PlayTabAddSuccessBurst(TabComposerBaseColor(), FinishTabAddSuccess);
-    }
-
-    private void CloseTabComposerAfterFailure()
-    {
-        TabAddCheckGlyph.Opacity = 0;
-        TabAddSyncGlyph.Opacity = 0;
-        TabAddPlus.Opacity = 0;
-        _tabComposerPhase = TabComposerPhase.Closing;
-        AnimateTabComposer(TabComposerMotion.Closing);
     }
 
     private void CommitPendingTabAddItem()
@@ -738,6 +608,7 @@ public sealed partial class MainWindow
 
         ViewModel.CommitQueuedItem(item);
         UpdateFilterVisuals();
+        ScrollTodoListToEnd();
     }
 
     private void FinishTabAddSuccess()
@@ -752,41 +623,6 @@ public sealed partial class MainWindow
 
         HideTabComposerCard();
         DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
-    }
-
-    private void CancelTabAddSuccessTimer()
-    {
-        _tabAddSuccessTimer?.Stop();
-        _tabAddSuccessTimer = null;
-    }
-
-    private void StartTabAddSyncTimeout()
-    {
-        CancelTabAddSyncTimeout();
-        var timer = _dispatcher.CreateTimer();
-        _tabAddSyncTimeoutTimer = timer;
-        timer.Interval = TimeSpan.FromSeconds(60);
-        timer.IsRepeating = false;
-        timer.Tick += (sender, _) =>
-        {
-            sender.Stop();
-            if (ReferenceEquals(_tabAddSyncTimeoutTimer, sender))
-            {
-                _tabAddSyncTimeoutTimer = null;
-            }
-
-            if (_tabComposerPhase == TabComposerPhase.Syncing && !_tabAddSyncFinished)
-            {
-                CompletePendingTabAddFromSync(success: false);
-            }
-        };
-        timer.Start();
-    }
-
-    private void CancelTabAddSyncTimeout()
-    {
-        _tabAddSyncTimeoutTimer?.Stop();
-        _tabAddSyncTimeoutTimer = null;
     }
 
     private void AnimateTabComposer(TabComposerMotion motion)
@@ -819,7 +655,6 @@ public sealed partial class MainWindow
         TabAddSaveButton.IsHitTestVisible = open;
         if (motion == TabComposerMotion.Submitting)
         {
-            TabAddSyncGlyph.Opacity = 0;
             TabAddPlus.Opacity = 0;
         }
 
@@ -899,14 +734,11 @@ public sealed partial class MainWindow
         }
         else if (completedMotion == TabComposerMotion.Submitting)
         {
-            _tabComposerPhase = TabComposerPhase.Syncing;
-            TabAddCheckGlyph.Opacity = 0;
-            TabAddSyncGlyph.Opacity = 0;
-            TabAddPlus.Opacity = 0;
-            _tabAddSpinnerReadyAt = DateTime.UtcNow.AddMilliseconds(420);
-            StartTabAddSpinner();
-            StartTabAddSyncTimeout();
-            ScheduleTabAddSuccessIfReady();
+            // The item is already saved locally; the remaining animation is
+            // pure feedback and never waits for the background upload.
+            _tabComposerPhase = TabComposerPhase.Success;
+            CommitPendingTabAddItem();
+            PlayTabAddSuccessBurst(TabComposerBaseColor(), FinishTabAddSuccess);
         }
         else if (completedMotion == TabComposerMotion.Closing)
         {
@@ -970,7 +802,6 @@ public sealed partial class MainWindow
             var checkFade = EaseInOutCubic(Math.Clamp(progress / 0.62, 0, 1));
             TabAddContent.Opacity = Lerp(_tabComposerFromContentOpacity, 0, contentFade);
             TabAddCheckGlyph.Opacity = Lerp(_tabComposerFromCheckOpacity, 0, checkFade);
-            TabAddSyncGlyph.Opacity = 0;
             TabAddPlus.Opacity = 0;
         }
     }

@@ -1,8 +1,8 @@
 ---
 name: todooo
-version: 2.0.1
+version: 2.1.0
 source: https://github.com/yeyt97/ToDooo2
-description: 通过 td 命令行管理本机 ToDooo2 的待办、子任务和日程（含 iCloud 双向同步）。当用户要求查看、添加、修改、完成、删除待办或子任务，或者查看、创建、删除、同步日历日程时使用。
+description: 通过 td 命令行管理本机 ToDooo2 的待办、子任务、提醒列表和日程（含 iCloud 双向同步）。当用户要求查看、添加、修改、完成、删除待办或子任务，管理 iCloud 提醒列表，或者查看、创建、删除、同步日历日程时使用。
 ---
 
 # ToDooo2 (`td`)
@@ -26,9 +26,13 @@ td schema --json
 # 新建（支持 ISO 时间或中文自然语言；建议 Agent 重试时带 --dedupe-key）
 td todo add "写周报" --due "明天 9:00" --important --note "附上周数据" --tag 工作 --dedupe-key "agent-20261211-01" --json
 
+# 新建到指定 iCloud 提醒列表（--list 收列表名称或 ID）
+td todo add "买咖啡豆" --list "生活" --json
+
 # 列表（filter: all | open | done | overdue | today）
 td todo list --filter open --limit 50 --json
 td todo list --search "周报" --json
+td todo list --list "工作" --json
 
 # 查看单条（含子任务，从 1 编号）
 td todo show 12 --json
@@ -36,12 +40,28 @@ td todo show 12 --json
 # 修改（只改传入的字段；--clear-due 清除截止时间）
 td todo update 12 --title "新标题" --due "2026-12-15 18:00" --json
 
+# 把待办真正迁移到另一个 iCloud 提醒列表
+td todo update 12 --list "工作" --json
+
 # 完成 / 取消完成
 td todo done 12 --json
 td todo undone 12 --json
 
 # 删除（不可撤销，必须显式 --force，执行前应先向用户确认）
 td todo delete 12 --force --json
+```
+
+### 提醒列表（Reminder Lists）
+列表名称可以给名称或 ID；有同名列表时必须用 ID。颜色支持调色板键、中文名或 `#RRGGBB`：
+```powershell
+td lists --json
+td lists add "学习" --color green --json
+td lists update "学习" --title "课程" --color blue --json
+td lists rename "课程" "学习计划" --json
+td lists color "学习计划" red --json
+
+# 删除列表会同步删除其中的全部提醒事项（含子任务），必须 --force 且先向用户确认
+td lists delete "学习计划" --force --json
 ```
 
 ### 子任务（Subtask）
@@ -86,11 +106,11 @@ td cal sync --json
 
 - **时间**：输入和输出均为本地时间。输入支持 `2026-12-12 09:00`、`明天 9:00`、`周五`、`3天后`；输出为带时区偏移的 ISO 8601。
 - **幂等**：新建待办传 `--dedupe-key <唯一键>`，重复调用不会插第二条，返回 `deduplicated: true`。
-- **破坏性操作**：`todo delete`、`todo subtask delete`、`cal delete` 必须带 `--force`；调用前先确认用户意图。
+- **破坏性操作**：`todo delete`、`todo subtask delete`、`cal delete`、`lists delete` 必须带 `--force`；调用前先确认用户意图。删除提醒列表会同时删除列表里的全部提醒事项。
 - **退出码**：
   - `0`：成功
   - `2`：参数错误，或缺少 `--force` 确认
-  - `3`：找不到目标（待办 / 子任务 / 日程 / 日历）
+  - `3`：找不到目标（待办 / 子任务 / 日程 / 日历 / 提醒列表）
   - `5`：应用不可用、超时或网络不通（可重试）
   - `6`：日程已存本机但尚未推到云端（网络恢复后自动补传）
   - `7`：需要用户处理 iCloud 账号或应用专用密码（重试无效，提示用户去「设置 › 日历」重登）

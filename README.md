@@ -134,7 +134,7 @@ dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-arm64 --self-conta
 The one-step release script keeps the app, CLI and Skill versions in sync, runs the tests, and builds the x64 and ARM64 app, `td.exe`, ZIPs and installers:
 
 ```powershell
-pwsh scripts/release.ps1 -Version 2.0.1
+pwsh scripts/release.ps1 -Version 2.1.0
 ```
 
 Pushing a `v*` tag makes GitHub Actions build both architectures in parallel, generate the installers, verify versions and publish the GitHub Release.

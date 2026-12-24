@@ -93,11 +93,7 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == VirtualKey.Enter)
         {
-            if (CommitAddDraft() && ViewModel.Items.Count > 0)
-            {
-                TodoList.ScrollIntoView(ViewModel.Items[0]);
-            }
-
+            CommitAddDraft();
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Escape)
@@ -300,7 +296,45 @@ public sealed partial class MainWindow : Window
         AddTextBox.Text = string.Empty;
         UpdateFilterVisuals();
         CloseAddBar();
+        ScrollTodoListToEnd();
         return true;
+    }
+
+    private void ScrollTodoListToEnd()
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!TodoList.IsLoaded)
+            {
+                return;
+            }
+
+            TodoList.UpdateLayout();
+            if (FindVisualChild<ScrollViewer>(TodoList) is { } scrollViewer)
+            {
+                scrollViewer.ChangeView(null, scrollViewer.ScrollableHeight, null, disableAnimation: false);
+            }
+        });
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindVisualChild<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     private static bool IsWithin(DependencyObject node, DependencyObject ancestor)
@@ -369,6 +403,7 @@ public sealed partial class MainWindow : Window
             AddTextBox.Text = string.Empty;
             UpdateFilterVisuals();
             CloseAddBar();
+            ScrollTodoListToEnd();
         }
         else if (string.IsNullOrWhiteSpace(AddTextBox.Text))
         {
@@ -426,6 +461,7 @@ public sealed partial class MainWindow : Window
 
         ViewModel.AddItem(item);
         UpdateFilterVisuals();
+        ScrollTodoListToEnd();
     }
 
     /// <summary>

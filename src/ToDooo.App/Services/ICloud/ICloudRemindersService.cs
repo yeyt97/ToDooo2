@@ -30,6 +30,12 @@ public sealed class ICloudRemindersService : IAsyncDisposable
         remove => _engine.EventReceived -= value;
     }
 
+    public event Action<string>? Diagnostic
+    {
+        add => _engine.Diagnostic += value;
+        remove => _engine.Diagnostic -= value;
+    }
+
     public async Task<JsonNode?> CallAsync(string method, JsonObject? parameters = null, CancellationToken token = default)
     {
         var payload = JsonSerializer.SerializeToElement(parameters ?? new JsonObject());

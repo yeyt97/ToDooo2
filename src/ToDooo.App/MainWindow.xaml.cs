@@ -216,7 +216,10 @@ public sealed partial class MainWindow : Window
                     ViewModel,
                     index => _settings.GetTagName(index),
                     _calendarSync,
-                    AppInfo.DisplayVersion));
+                    AppInfo.DisplayVersion,
+                    new Services.ICloud.ICloudReminderListGateway(AppleRepository.Service),
+                    RefreshTodoListsFromSettings,
+                    HandleReminderListDeleted));
             _cliServer.Start();
         }
         catch (Exception exception)
@@ -1122,7 +1125,8 @@ public sealed partial class MainWindow : Window
             ExitApp,
             todoLists: GetTodoListOptions(),
             icloud: AppleRepository.Service,
-            switchAccount: RestartForAccountSwitch);
+            switchAccount: RestartForAccountSwitch,
+            todoListsChanged: RefreshTodoListsFromSettings);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.ShowOver(_appWindow);
         TopmostDialogIfDocked(_settingsWindow);

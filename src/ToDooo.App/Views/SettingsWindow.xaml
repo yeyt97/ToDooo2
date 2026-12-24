@@ -571,6 +571,27 @@
                             </StackPanel>
                         </Border>
 
+                        <!--  启动页入口：重新体验首次启动向导  -->
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="启动页" />
+                                    <TextBlock
+                                        Style="{StaticResource HintText}"
+                                        Text="重新打开欢迎、外观和 iCloud 设置向导。" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="OpenOnboarding_Click"
+                                    Content="打开启动页" />
+                            </Grid>
+                        </Border>
+
                         <!--  开机自启  -->
                         <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="16">
@@ -724,15 +745,43 @@
                             </Grid>
                         </Border>
 
-                        <!--  主窗口显示的提醒列表  -->
+                        <!--  提醒列表：显示开关 + 新建 / 改名 / 改色 / 删除  -->
                         <Border Style="{StaticResource SettingCard}">
-                            <StackPanel Spacing="4">
-                                <TextBlock Style="{StaticResource LabelText}" Text="显示的提醒列表" />
-                                <TextBlock Style="{StaticResource HintText}" Text="勾选要在主窗口显示的列表。取消勾选只会隐藏，不会删除任务。" />
+                            <StackPanel Spacing="6">
+                                <TextBlock Style="{StaticResource LabelText}" Text="提醒列表" />
+                                <TextBlock Style="{StaticResource HintText}" Text="勾选要在主窗口显示的列表；右侧可重命名、改色或删除。隐藏列表不会删除任务，删除列表会连同其中的提醒事项一起从 iCloud 删除。" />
                                 <StackPanel
                                     x:Name="TodoListOptions"
                                     Margin="0,4,0,0"
                                     Spacing="2" />
+                                <StackPanel
+                                    Orientation="Horizontal"
+                                    Spacing="10"
+                                    Margin="0,6,0,0"
+                                    VerticalAlignment="Center">
+                                    <Button
+                                        x:Name="CreateTodoListButton"
+                                        AutomationProperties.Name="新建提醒列表"
+                                        Click="CreateTodoListButton_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                            <TextBlock Text="新建列表" />
+                                        </StackPanel>
+                                    </Button>
+                                    <ProgressRing
+                                        x:Name="TodoListBusyRing"
+                                        Width="18"
+                                        Height="18"
+                                        IsActive="False"
+                                        Visibility="Collapsed"
+                                        VerticalAlignment="Center" />
+                                    <TextBlock
+                                        x:Name="TodoListStatusText"
+                                        Style="{StaticResource HintText}"
+                                        MaxWidth="430"
+                                        TextTrimming="CharacterEllipsis"
+                                        VerticalAlignment="Center" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

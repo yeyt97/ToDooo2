@@ -14,7 +14,10 @@ public sealed partial class ReminderService : IAsyncDisposable
     public bool IsLocalDemo => cloudClient is null;
     public string Account => cloudClient?.Account ?? (IsLocalDemo ? "demo" : string.Empty);
     public bool IsAuthenticated => cloudClient?.Connected == true && !cloudClient.PendingTwoFactor;
-    private readonly SemaphoreSlim clientGate = new(1, 1);
+    internal const int MaxConcurrentRequests = 4;
+    // Reminders, lists and calendars share one iCloud session. Allow a small
+    // fixed number of requests in flight instead of serializing the account.
+    private readonly SemaphoreSlim clientGate = new(MaxConcurrentRequests, MaxConcurrentRequests);
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource backgroundLifetime = new();
     private readonly ConcurrentDictionary<long, Task> background = new();
@@ -80,7 +83,7 @@ public sealed partial class ReminderService : IAsyncDisposable
                 try { await action(workLifetime.Token); }
                 catch (OperationCanceledException) when (workLifetime.IsCancellationRequested) { }
                 catch (CoreException ex) { Emit("sync_error", ex.Body); Diagnostic?.Invoke($"sync: {ex.Code}: {ex.Message}"); }
-                catch (Exception ex) { Emit("sync_error", new CoreException("ERROR", "The sync operation failed", ex.GetType().Name).WithPresentation("ErrorSyncOperationFailed").Body); Diagnostic?.Invoke($"sync failed: {ex.GetType().Name}"); }
+                catch (Exception ex) { Emit("sync_error", new CoreException("ERROR", "The sync operation failed", ex.GetType().Name).WithPresentation("ErrorSyncOperationFailed").Body); Diagnostic?.Invoke($"sync failed: {ex}"); }
             });
             background[id] = task;
             queuedWork[id] = task;
@@ -238,6 +241,71 @@ public sealed partial class ReminderService : IAsyncDisposable
                     if (!lifetime.IsCancellationRequested) await StartAsync(lifetime.Token);
                 }
             case "lists": return cache.Lists;
+            case "create_list":
+                {
+                    var title = ListTitle(p.Optional("title", 256));
+                    var color = ListColor(p.Optional("color", 32));
+                    if (IsLocalDemo)
+                    {
+                        cache.CreateLocalList("List/" + Guid.NewGuid().ToString().ToUpperInvariant(), title, color.Hex);
+                        return cache.Lists;
+                    }
+
+                    var record = await WithClient(() => client.CreateList(title, color.Key, token), token);
+                    cache.ApplyRecords(new JsonArray(record.DeepClone()));
+                    QueueSync();
+                    return cache.Lists;
+                }
+            case "rename_list":
+                {
+                    var id = p.Required("id");
+                    var title = ListTitle(p.Optional("title", 256));
+                    if (IsLocalDemo)
+                    {
+                        if (!cache.UpdateLocalList(id, title, null)) throw NoSuchList();
+                        return cache.Lists;
+                    }
+
+                    var record = await WithClient(() => client.RenameList(id, title, token), token);
+                    cache.ApplyRecords(new JsonArray(record.DeepClone()));
+                    QueueSync();
+                    return cache.Lists;
+                }
+            case "set_list_color":
+                {
+                    var id = p.Required("id");
+                    var color = ListColor(p.Optional("color", 32));
+                    if (IsLocalDemo)
+                    {
+                        if (!cache.UpdateLocalList(id, null, color.Hex)) throw NoSuchList();
+                        return cache.Lists;
+                    }
+
+                    var record = await WithClient(() => client.SetListColor(id, color.Key, token), token);
+                    cache.ApplyRecords(new JsonArray(record.DeepClone()));
+                    QueueSync();
+                    return cache.Lists;
+                }
+            case "delete_list":
+                {
+                    var id = p.Required("id");
+                    var lists = cache.Lists.OfType<JsonObject>()
+                        .Where(list => list["is_group"]?.GetValue<bool>() != true)
+                        .ToList();
+                    if (!lists.Any(list => list.Text("id") == id)) throw NoSuchList();
+                    if (lists.Count <= 1) throw CoreException.Bad("至少保留一个提醒列表。");
+                    if (IsLocalDemo)
+                    {
+                        cache.PurgeListLocally(id);
+                        return cache.Lists;
+                    }
+
+                    var records = await WithClient(() => client.DeleteList(id, token), token);
+                    cache.ApplyRecords(records);
+                    cache.PurgeListLocally(id);
+                    QueueSync();
+                    return cache.Lists;
+                }
             case "id_aliases":
                 return new JsonObject(cache.Query("SELECT substr(key,10) AS id,value FROM meta WHERE key GLOB 'id_alias:*'").Select(r => KeyValuePair.Create<string, JsonNode?>(r.Required("id"), r["value"]?.DeepClone())));
             case "reminders": return cache.Reminders(p);
@@ -403,6 +471,24 @@ public sealed partial class ReminderService : IAsyncDisposable
         return cache.Reminder(id)!;
     }
 
+    private static string ListTitle(string? raw)
+    {
+        var title = (raw ?? string.Empty).Trim();
+        if (title.Length == 0) throw CoreException.Bad("列表名称不能为空。");
+        if (title.Length > 256) throw CoreException.Bad("列表名称不能超过 256 个字符。");
+        return title;
+    }
+
+    private static ReminderListColor ListColor(string? key)
+    {
+        var colorKey = string.IsNullOrWhiteSpace(key) ? ReminderListPalette.DefaultKey : key;
+        return ReminderListPalette.Find(colorKey)
+            ?? throw CoreException.Bad("不支持的列表颜色。").WithPresentation("ErrorInvalidReminderListColour");
+    }
+
+    private static CoreException NoSuchList() =>
+        CoreException.Bad("找不到这个提醒列表。").WithPresentation("ErrorInvalidICloudList");
+
     // Called inside the same SQLite transaction as the task edit. Each tag
     // identity is allocated once and survives offline edits and lost replies.
     private void SaveTags(string id, string[] names, string? baseTag)
@@ -487,13 +573,15 @@ public sealed partial class ReminderService : IAsyncDisposable
         // Failed direct calls have already reached their callers. Their failure
         // must not prevent disposal of the cache or HTTP client.
         try { await Task.WhenAll(work); } catch (Exception) { }
-        await clientGate.WaitAsync();
+        // Drain every permit so no request is still using the client/cache
+        // when they are disposed below.
+        for (var i = 0; i < MaxConcurrentRequests; i++) await clientGate.WaitAsync();
         try
         {
             try { if (cloudClient?.Connected == true) cloudClient.Persist(); }
             finally { cloudClient?.Dispose(); cache.Dispose(); }
         }
-        finally { clientGate.Release(); }
+        finally { clientGate.Release(MaxConcurrentRequests); }
         lifetime.Dispose(); backgroundLifetime.Dispose(); clientGate.Dispose();
     }
 }

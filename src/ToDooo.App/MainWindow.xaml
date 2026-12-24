@@ -104,6 +104,14 @@
                                     Foreground="{ThemeResource TextSecondaryBrush}"
                                     Glyph="&#xE895;" />
                             </Grid>
+                            <FontIcon
+                                x:Name="SyncFailureIcon"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontSize="13"
+                                Foreground="{ThemeResource SyncErrorBrush}"
+                                Glyph="&#xE7BA;"
+                                Visibility="Collapsed" />
                         </Grid>
                     </Button>
                     <Grid
@@ -535,7 +543,7 @@
                     <Grid x:Name="TodoContentHost" Grid.Row="1">
                     <ListView
                         x:Name="TodoList"
-                        Padding="12,0,12,0"
+                        Padding="12,0,12,80"
                         AllowDrop="True"
                         CanDragItems="True"
                         CanReorderItems="True"
@@ -1176,12 +1184,6 @@
                                         x:Name="TabAddCheckGlyph"
                                         Glyph="&#xE73E;"
                                         FontSize="14"
-                                        Opacity="0"
-                                        Foreground="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" />
-                                    <FontIcon
-                                        x:Name="TabAddSyncGlyph"
-                                        Glyph="&#xE895;"
-                                        FontSize="15"
                                         Opacity="0"
                                         Foreground="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" />
                                 </Grid>

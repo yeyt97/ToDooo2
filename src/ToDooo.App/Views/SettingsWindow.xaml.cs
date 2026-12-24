@@ -1,5 +1,7 @@
 using System.IO;
 using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -16,6 +18,7 @@ using ToDooo.Models;
 using ToDooo.Services;
 using ToDooo.Services.ICloud;
 using ToDooo.ViewModels;
+using Reminders.Core;
 using Windows.Graphics;
 using Windows.UI;
 
@@ -46,10 +49,16 @@ public sealed partial class SettingsWindow : Window
     private readonly CalendarSyncService? _calendarSync;
     private readonly ICloudRemindersService? _icloud;
     private readonly Action? _switchAccount;
-    private readonly IReadOnlyList<TodoListOption> _todoLists;
+    private readonly Action? _todoListsChanged;
+    private IReadOnlyList<TodoListOption> _todoLists;
+    private JsonArray _managedTodoLists = new();
+    private bool _todoListActionRunning;
+    private bool _todoListsCanManage;
+    private int _todoListLoadVersion;
     private bool _calendarReady;
     private bool _accountSignedOut;
     private bool _accountActionRunning;
+    private OnboardingWindow? _reopenedOnboarding;
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private SystemBackdropConfiguration? _backdropConfig;
@@ -68,7 +77,8 @@ public sealed partial class SettingsWindow : Window
         Action? exitRequested = null,
         IReadOnlyList<TodoListOption>? todoLists = null,
         ICloudRemindersService? icloud = null,
-        Action? switchAccount = null)
+        Action? switchAccount = null,
+        Action? todoListsChanged = null)
     {
         _settings = settings;
         _settingsChanged = settingsChanged;
@@ -77,6 +87,7 @@ public sealed partial class SettingsWindow : Window
         _todoLists = todoLists ?? Array.Empty<TodoListOption>();
         _icloud = icloud;
         _switchAccount = switchAccount;
+        _todoListsChanged = todoListsChanged;
 
         InitializeComponent();
         Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode);
@@ -155,6 +166,11 @@ public sealed partial class SettingsWindow : Window
         UpdateNavSelectionVisuals(CurrentNavTag());
 
         _ready = true;
+        if (_icloud is not null)
+        {
+            _icloud.EventReceived += OnICloudEvent;
+        }
+        _ = LoadTodoListsAsync();
         Closed += (_, _) =>
         {
             _closing = true;
@@ -165,6 +181,10 @@ public sealed partial class SettingsWindow : Window
             {
                 _calendarSync.Repository.SourceVisibilityChanged -= OnSourceVisibilityChanged;
                 _calendarSync.StatusChanged -= OnCalendarSyncStatusChanged;
+            }
+            if (_icloud is not null)
+            {
+                _icloud.EventReceived -= OnICloudEvent;
             }
         };
 
@@ -1555,14 +1575,100 @@ public sealed partial class SettingsWindow : Window
     {
         if (_ready)
         {
-            BuildTodoListOptions();
+            _ = LoadTodoListsAsync();
         }
+    }
+
+    private void OnICloudEvent(string name, JsonElement payload)
+    {
+        if (name is not ("sync_finished" or "sync_error" or "auth_changed"))
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() => _ = LoadTodoListsAsync());
+    }
+
+    private async Task LoadTodoListsAsync()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        if (_icloud is null)
+        {
+            DispatcherQueue.TryEnqueue(BuildTodoListOptions);
+            return;
+        }
+
+        var version = Interlocked.Increment(ref _todoListLoadVersion);
+        try
+        {
+            var auth = await _icloud.GetAuthStateAsync();
+            var result = await _icloud.CallAsync("lists");
+            if (_closing || version != _todoListLoadVersion || result is not JsonArray lists)
+            {
+                return;
+            }
+
+            var clone = (JsonArray)lists.DeepClone();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_closing || version != _todoListLoadVersion)
+                {
+                    return;
+                }
+
+                _accountSignedOut = auth.SignedOut;
+                _todoListsCanManage = _icloud.IsLocalDemo || (auth.Authenticated && !auth.SignedOut);
+                _managedTodoLists = clone;
+                _todoLists = OptionsFromLists(clone);
+                UpdateAccountStatus();
+                BuildTodoListOptions();
+            });
+        }
+        catch (Exception exception)
+        {
+            if (!_closing && version == _todoListLoadVersion)
+            {
+                DispatcherQueue.TryEnqueue(() => TodoListStatusText.Text = "读取提醒列表失败：" + exception.Message);
+            }
+        }
+    }
+
+    private static IReadOnlyList<TodoListOption> OptionsFromLists(JsonArray lists)
+    {
+        var options = new List<TodoListOption>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var list in lists.OfType<JsonObject>())
+        {
+            if (list["is_group"]?.GetValue<bool>() == true)
+            {
+                continue;
+            }
+
+            var id = AppleTodoRepository.Text(list, "id");
+            if (id.Length == 0 || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var title = AppleTodoRepository.Text(list, "title");
+            options.Add(new TodoListOption(id, title.Length == 0 ? "未命名列表" : title));
+        }
+
+        return options;
     }
 
     private void BuildTodoListOptions()
     {
         TodoListOptions.Children.Clear();
-        if (_todoLists.Count == 0)
+        var managed = _managedTodoLists.OfType<JsonObject>()
+            .Where(list => list["is_group"]?.GetValue<bool>() != true)
+            .Where(list => AppleTodoRepository.Text(list, "id").Length > 0)
+            .ToList();
+        if (managed.Count == 0 && _todoLists.Count == 0)
         {
             TodoListOptions.Children.Add(new TextBlock
             {
@@ -1573,20 +1679,451 @@ public sealed partial class SettingsWindow : Window
         }
 
         var hidden = _settings.Current.HiddenTodoListIds ??= new List<string>();
+        if (managed.Count > 0)
+        {
+            foreach (var list in managed)
+            {
+                var id = AppleTodoRepository.Text(list, "id");
+                var title = AppleTodoRepository.Text(list, "title");
+                if (title.Length == 0)
+                {
+                    title = "未命名列表";
+                }
+
+                var openCount = list["open_count"] is JsonValue value && value.TryGetValue<int>(out var count)
+                    ? count
+                    : 0;
+                TodoListOptions.Children.Add(BuildTodoListRow(
+                    id, title,
+                    AppleTodoRepository.Text(list, "color_hex"),
+                    AppleTodoRepository.Text(list, "color_key"),
+                    openCount,
+                    hidden.Contains(id, StringComparer.Ordinal)));
+            }
+
+            return;
+        }
+
         foreach (var option in _todoLists)
         {
-            var check = new CheckBox
-            {
-                Content = option.Title,
-                Tag = option.Id,
-                IsChecked = !hidden.Contains(option.Id, StringComparer.Ordinal),
-                MinWidth = 0,
-                Margin = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            check.Click += (_, _) => SetTodoListVisible(option.Id, check.IsChecked == true);
-            TodoListOptions.Children.Add(check);
+            TodoListOptions.Children.Add(BuildTodoListRow(
+                option.Id, option.Title, null, null, 0,
+                hidden.Contains(option.Id, StringComparer.Ordinal)));
         }
+    }
+
+    private FrameworkElement BuildTodoListRow(
+        string id,
+        string title,
+        string? colorHex,
+        string? colorKey,
+        int openCount,
+        bool visible)
+    {
+        var row = new Grid { ColumnSpacing = 8, MinHeight = 36 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var check = new CheckBox
+        {
+            IsChecked = visible,
+            MinWidth = 0,
+            Margin = new Thickness(0),
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, $"在主窗口显示 {title}");
+        ToolTipService.SetToolTip(check, "在主窗口显示");
+        check.Click += (_, _) => SetTodoListVisible(id, check.IsChecked == true);
+        row.Children.Add(check);
+
+        var dot = new Border
+        {
+            Width = 10,
+            Height = 10,
+            CornerRadius = new CornerRadius(5),
+            Background = MainWindow.ParseAppleBrush(colorHex)
+                ?? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 138, 138, 146)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(dot, 1);
+        row.Children.Add(dot);
+
+        var label = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        label.Children.Add(new TextBlock
+        {
+            Text = title,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (openCount > 0)
+        {
+            label.Children.Add(new TextBlock
+            {
+                Text = $"{openCount} 项未完成",
+                Style = (Style)Root.Resources["HintText"],
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        Grid.SetColumn(label, 2);
+        row.Children.Add(label);
+
+        if (_todoListsCanManage)
+        {
+            var rename = CreateListActionButton("\uE70F", "重命名列表", () => _ = RenameTodoListAsync(id, title));
+            Grid.SetColumn(rename, 3);
+            row.Children.Add(rename);
+
+            var recolor = CreateListActionButton("\uE790", "更改列表颜色", () => _ = RecolorTodoListAsync(id, title, colorHex, colorKey));
+            Grid.SetColumn(recolor, 4);
+            row.Children.Add(recolor);
+
+            var delete = CreateListActionButton("\uE74D", "删除列表", () => _ = DeleteTodoListAsync(id, title));
+            Grid.SetColumn(delete, 5);
+            row.Children.Add(delete);
+        }
+
+        return row;
+    }
+
+    private Button CreateListActionButton(string glyph, string name, Action action)
+    {
+        var button = new Button
+        {
+            Style = (Style)Application.Current.Resources["LinkButtonStyle"],
+            Content = new FontIcon { Glyph = glyph, FontSize = 12 },
+            Width = 28,
+            Height = 28,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(button, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        button.Click += (_, _) =>
+        {
+            if (!_todoListActionRunning)
+            {
+                action();
+            }
+        };
+        return button;
+    }
+
+    private async void CreateTodoListButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_todoListsCanManage || _icloud is null || _todoListActionRunning)
+        {
+            return;
+        }
+
+        var box = new TextBox { PlaceholderText = "列表名称", MaxLength = 256 };
+        var selected = ReminderListPalette.DefaultKey;
+        var errorText = DialogErrorText();
+        var content = new StackPanel { Spacing = 12, MinWidth = 320 };
+        content.Children.Add(box);
+        content.Children.Add(new TextBlock { Text = "颜色", Style = (Style)Root.Resources["HintText"] });
+        content.Children.Add(BuildListColorPicker(() => selected, key => selected = key));
+        content.Children.Add(errorText);
+
+        var dialog = CreateDialog("新建列表", content, "创建", closeText: "取消");
+        dialog.Opened += (_, _) => box.Focus(FocusState.Programmatic);
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            var title = box.Text.Trim();
+            if (title.Length == 0)
+            {
+                ShowDialogError(errorText, "列表名称不能为空。");
+                box.Focus(FocusState.Programmatic);
+                return;
+            }
+
+            var color = selected;
+            var error = await RunTodoListActionAsync("正在创建…", () =>
+                _icloud!.CallAsync("create_list", new JsonObject { ["title"] = title, ["color"] = color }));
+            if (error is not null)
+            {
+                ShowDialogError(errorText, error);
+                return;
+            }
+
+            dialog.Hide();
+            await ReloadTodoListsAfterChangeAsync($"已新建列表「{title}」");
+        };
+        await dialog.ShowAsync();
+    }
+
+    private async Task RenameTodoListAsync(string id, string currentTitle)
+    {
+        if (!_todoListsCanManage || _icloud is null || _todoListActionRunning)
+        {
+            return;
+        }
+
+        var box = new TextBox { Text = currentTitle, PlaceholderText = "列表名称", MaxLength = 256 };
+        var errorText = DialogErrorText();
+        var content = new StackPanel { Spacing = 10, MinWidth = 320 };
+        content.Children.Add(box);
+        content.Children.Add(errorText);
+
+        var dialog = CreateDialog("重命名列表", content, "保存", closeText: "取消");
+        dialog.Opened += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            var title = box.Text.Trim();
+            if (title.Length == 0)
+            {
+                ShowDialogError(errorText, "列表名称不能为空。");
+                box.Focus(FocusState.Programmatic);
+                return;
+            }
+
+            if (title == currentTitle)
+            {
+                dialog.Hide();
+                return;
+            }
+
+            var error = await RunTodoListActionAsync("正在重命名…", () =>
+                _icloud!.CallAsync("rename_list", new JsonObject { ["id"] = id, ["title"] = title }));
+            if (error is not null)
+            {
+                ShowDialogError(errorText, error);
+                return;
+            }
+
+            dialog.Hide();
+            await ReloadTodoListsAfterChangeAsync($"已重命名为「{title}」");
+        };
+        await dialog.ShowAsync();
+    }
+
+    private async Task RecolorTodoListAsync(string id, string title, string? currentHex, string? currentColorKey)
+    {
+        if (!_todoListsCanManage || _icloud is null || _todoListActionRunning)
+        {
+            return;
+        }
+
+        var currentKey = ReminderListPalette.Find(currentColorKey)?.Key
+            ?? ReminderListPalette.All
+                .FirstOrDefault(color => string.Equals(color.Hex, currentHex, StringComparison.OrdinalIgnoreCase))?.Key
+            ?? ReminderListPalette.DefaultKey;
+        var selected = currentKey;
+        var errorText = DialogErrorText();
+        var content = new StackPanel { Spacing = 12, MinWidth = 320 };
+        content.Children.Add(new TextBlock
+        {
+            Text = $"「{title}」",
+            Style = (Style)Root.Resources["LabelText"],
+        });
+        content.Children.Add(BuildListColorPicker(() => selected, key => selected = key));
+        content.Children.Add(errorText);
+
+        var dialog = CreateDialog("列表颜色", content, "保存", closeText: "取消");
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (selected == currentKey)
+            {
+                dialog.Hide();
+                return;
+            }
+
+            var color = selected;
+            var error = await RunTodoListActionAsync("正在更改颜色…", () =>
+                _icloud!.CallAsync("set_list_color", new JsonObject { ["id"] = id, ["color"] = color }));
+            if (error is not null)
+            {
+                ShowDialogError(errorText, error);
+                return;
+            }
+
+            dialog.Hide();
+            var name = ReminderListPalette.Find(color)?.Name ?? color;
+            await ReloadTodoListsAfterChangeAsync($"已将「{title}」改为{name}");
+        };
+        await dialog.ShowAsync();
+    }
+
+    private async Task DeleteTodoListAsync(string id, string title)
+    {
+        if (!_todoListsCanManage || _icloud is null || _todoListActionRunning)
+        {
+            return;
+        }
+
+        var total = _managedTodoLists.OfType<JsonObject>()
+            .FirstOrDefault(list => AppleTodoRepository.Text(list, "id") == id)?["total_count"] is JsonValue countValue
+                && countValue.TryGetValue<int>(out var count)
+                ? count
+                : 0;
+        var message = total > 0
+            ? $"将删除列表「{title}」及其中 {total} 条提醒事项。其他 Apple 设备上也会同步删除，且无法撤销。"
+            : $"将删除列表「{title}」。其他 Apple 设备上也会同步删除，且无法撤销。";
+        var errorText = DialogErrorText();
+        var content = new StackPanel { Spacing = 10, MaxWidth = 400 };
+        content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(errorText);
+
+        var dialog = CreateDialog("删除提醒列表", content, "删除", closeText: "取消");
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            var error = await RunTodoListActionAsync("正在删除…", () =>
+                _icloud!.CallAsync("delete_list", new JsonObject { ["id"] = id }));
+            if (error is not null)
+            {
+                ShowDialogError(errorText, error);
+                return;
+            }
+
+            RemoveListFromLocalSettings(id);
+            dialog.Hide();
+            await ReloadTodoListsAfterChangeAsync($"已删除列表「{title}」");
+        };
+        await dialog.ShowAsync();
+    }
+
+    private FrameworkElement BuildListColorPicker(Func<string> getSelected, Action<string> select)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        void Fill()
+        {
+            panel.Children.Clear();
+            var selected = getSelected();
+            foreach (var rowColors in ReminderListPalette.All.Chunk(6))
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                foreach (var color in rowColors)
+                {
+                    var isSelected = string.Equals(color.Key, selected, StringComparison.Ordinal);
+                    var dot = new Grid { Width = 26, Height = 26 };
+                    dot.Children.Add(new Border
+                    {
+                        Width = 26,
+                        Height = 26,
+                        CornerRadius = new CornerRadius(13),
+                        Background = MainWindow.ParseAppleBrush(color.Hex)
+                            ?? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 138, 138, 146)),
+                    });
+                    if (isSelected)
+                    {
+                        dot.Children.Add(new FontIcon
+                        {
+                            Glyph = "\uE73E",
+                            FontSize = 11,
+                            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        });
+                    }
+
+                    var button = new Button
+                    {
+                        Width = 32,
+                        Height = 32,
+                        MinWidth = 0,
+                        MinHeight = 0,
+                        Padding = new Thickness(0),
+                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        BorderThickness = new Thickness(0),
+                        CornerRadius = new CornerRadius(16),
+                        Content = dot,
+                    };
+                    ToolTipService.SetToolTip(button, color.Name);
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, color.Name);
+                    button.Click += (_, _) =>
+                    {
+                        select(color.Key);
+                        Fill();
+                    };
+                    row.Children.Add(button);
+                }
+
+                panel.Children.Add(row);
+            }
+        }
+
+        Fill();
+        return panel;
+    }
+
+    private async Task<string?> RunTodoListActionAsync(string busyText, Func<Task> action)
+    {
+        if (_todoListActionRunning)
+        {
+            return "另一个列表操作正在进行，请稍候。";
+        }
+
+        _todoListActionRunning = true;
+        CreateTodoListButton.IsEnabled = false;
+        TodoListBusyRing.Visibility = Visibility.Visible;
+        TodoListBusyRing.IsActive = true;
+        TodoListStatusText.Text = busyText;
+        try
+        {
+            await action();
+            return null;
+        }
+        catch (Exception exception)
+        {
+            TodoListStatusText.Text = "操作失败：" + exception.Message;
+            return exception.Message;
+        }
+        finally
+        {
+            _todoListActionRunning = false;
+            CreateTodoListButton.IsEnabled = _todoListsCanManage;
+            TodoListBusyRing.IsActive = false;
+            TodoListBusyRing.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task ReloadTodoListsAfterChangeAsync(string successMessage)
+    {
+        await LoadTodoListsAsync();
+        _todoListsChanged?.Invoke();
+        TodoListStatusText.Text = successMessage;
+    }
+
+    private void RemoveListFromLocalSettings(string listId)
+    {
+        _settings.Current.HiddenTodoListIds?.RemoveAll(id => string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.CollapsedTodoListIds?.RemoveAll(id => string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.TodoTabOrder?.RemoveAll(id => string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.CalendarHiddenTodoListIds?.RemoveAll(id => string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Save();
+    }
+
+    private static TextBlock DialogErrorText() => new()
+    {
+        TextWrapping = TextWrapping.Wrap,
+        Visibility = Visibility.Collapsed,
+        Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 214, 64, 69)),
+    };
+
+    private static void ShowDialogError(TextBlock text, string message)
+    {
+        text.Text = message;
+        text.Visibility = Visibility.Visible;
     }
 
     private void SetTodoListVisible(string listId, bool visible)
@@ -2170,6 +2707,7 @@ public sealed partial class SettingsWindow : Window
                 : "未连接 iCloud 账号";
         AccountStatusDot.Fill = (Brush)Application.Current.Resources[
             connected ? "AccentBrush" : "TextMutedBrush"];
+        CreateTodoListButton.IsEnabled = _todoListsCanManage && !_todoListActionRunning;
         UpdateAccountButtons();
     }
 
@@ -2179,6 +2717,34 @@ public sealed partial class SettingsWindow : Window
         SwitchAccountButton.IsEnabled = !busy && _icloud is not null;
         SignOutButton.IsEnabled = !busy && !_accountSignedOut && _icloud is not null &&
             !string.IsNullOrWhiteSpace(_icloud.AppleId);
+    }
+
+    private void OpenOnboarding_Click(object sender, RoutedEventArgs e)
+    {
+        if (_icloud is null || _reopenedOnboarding is not null)
+        {
+            return;
+        }
+
+        var onboarding = new OnboardingWindow(_settings, _icloud);
+        _reopenedOnboarding = onboarding;
+        onboarding.Finished += () =>
+        {
+            onboarding.Close();
+        };
+        onboarding.Cancelled += () =>
+        {
+            onboarding.Close();
+        };
+        onboarding.Closed += (_, _) =>
+        {
+            _reopenedOnboarding = null;
+            ThemeBox.SelectedIndex = _settings.Current.ThemeMode;
+            Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)_settings.Current.ThemeMode);
+            ThemePalette.ApplyTextControlPalette(Root.Resources);
+            _settingsChanged?.Invoke();
+        };
+        onboarding.Activate();
     }
 
     private async void SwitchAccount_Click(object sender, RoutedEventArgs e)

@@ -1536,9 +1536,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private static int CompareItems(TodoItem left, TodoItem right)
+    private int CompareItems(TodoItem left, TodoItem right)
     {
-        if (left.IsDone != right.IsDone)
+        // 刚勾选、正在等待消失的卡片仍算「当前视图里的旧位置」：
+        // 后台同步刷新不能把它当成已完成沉到底，否则会先跳到末尾再消失。
+        if (left.IsDone != right.IsDone &&
+            !_recentlyCompleted.Contains(left) &&
+            !_recentlyCompleted.Contains(right))
         {
             return left.IsDone.CompareTo(right.IsDone);
         }
@@ -1651,7 +1655,7 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshCounts();
     }
 
-    private static int CompareGroupedItems(TodoItem left, TodoItem right)
+    private int CompareGroupedItems(TodoItem left, TodoItem right)
     {
         var byList = left.CloudListRank.CompareTo(right.CloudListRank);
         return byList != 0 ? byList : CompareItems(left, right);

@@ -14,6 +14,7 @@ public partial class App : Application
 {
     private DispatcherQueue? _dispatcher;
     private MainWindow? _window;
+    private OnboardingWindow? _onboarding;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     /// <summary>上一次弹「保存失败」提示的时间，避免循环写失败时刷屏。</summary>
@@ -105,19 +106,108 @@ public partial class App : Application
                 "1",
                 StringComparison.Ordinal);
             var service = new ICloudRemindersService(Path.Combine(AppPaths.Root, "icloud"), useLocalDemo);
+            service.Diagnostic += message =>
+            {
+                if (message.StartsWith("sync failed:", StringComparison.Ordinal))
+                {
+                    LogMessage("icloud diagnostic: " + message);
+                }
+            };
             await service.StartAsync();
+            var background = IsBackgroundLaunch(Environment.GetCommandLineArgs());
+
+            if (!background && !Settings.Current.OnboardingCompleted)
+            {
+                ShowOnboarding(service);
+                return;
+            }
+
             var state = await service.WaitForRestoreAsync(TimeSpan.FromSeconds(12));
             if (state.Authenticated && !state.SignedOut) { ShowAppleWindow(service); return; }
-            var login = new ICloudLoginWindow(service);
-            login.LoginFinished += ok =>
+            if (!background)
             {
-                if (!ok) { Exit(); return; }
-                ShowAppleWindow(service);
-                login.Close();
-            };
-            login.Activate();
+                ShowOnboarding(service);
+                return;
+            }
+
+            ShowLogin(service, onboarding: null);
         }
         catch (Exception exception) { ReportUnexpected(exception, "初始化 iCloud"); Exit(); }
+    }
+
+    private void ShowOnboarding(ICloudRemindersService service)
+    {
+        var onboarding = new OnboardingWindow(Settings, service);
+        _onboarding = onboarding;
+        onboarding.Finished += () => CompleteOnboarding(service);
+        onboarding.Cancelled += () => Exit();
+        onboarding.Activate();
+        _ = UpdateOnboardingAccountAsync(service, onboarding);
+    }
+
+    private async Task UpdateOnboardingAccountAsync(
+        ICloudRemindersService service,
+        OnboardingWindow onboarding)
+    {
+        try
+        {
+            var state = await service.WaitForRestoreAsync(TimeSpan.FromSeconds(12));
+            _dispatcher?.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(_onboarding, onboarding))
+                {
+                    onboarding.SetAccountState(
+                        state.Authenticated && !state.SignedOut,
+                        service.AppleId);
+                }
+            });
+        }
+        catch
+        {
+            // 恢复失败时登录步骤仍会提供手动登录入口
+        }
+    }
+
+    private void CompleteOnboarding(ICloudRemindersService service)
+    {
+        var onboarding = _onboarding;
+        if (onboarding is null)
+        {
+            return;
+        }
+
+        _onboarding = null;
+        Settings.Current.OnboardingCompleted = true;
+        Settings.Save();
+        // 先创建主窗口再关向导，避免最后一扇窗口关闭时应用直接退出。
+        ShowAppleWindow(service);
+        onboarding.Close();
+    }
+
+    private void ShowLogin(ICloudRemindersService service, OnboardingWindow? onboarding)
+    {
+        var login = new ICloudLoginWindow(service, Settings);
+        login.LoginFinished += ok =>
+        {
+            if (!ok)
+            {
+                _onboarding = null;
+                onboarding?.CloseAfterLogin();
+                Exit();
+                return;
+            }
+
+            Settings.Current.OnboardingCompleted = true;
+            Settings.Save();
+            ShowAppleWindow(service);
+            login.Close();
+            if (onboarding is not null)
+            {
+                _onboarding = null;
+                onboarding.CloseAfterLogin();
+            }
+        };
+        login.Activate();
     }
 
     private void ShowAppleWindow(ICloudRemindersService service)
@@ -454,6 +544,20 @@ public partial class App : Application
     /// <summary>把异常记进 error.log。除已知的「用户可自愈」错误外，一律留痕。</summary>
     public static void LogException(Exception exception) => Log(exception);
 
+    public static void LogMessage(string message)
+    {
+        try
+        {
+            AppPaths.Ensure();
+            RotateLogIfNeeded();
+            File.AppendAllText(AppPaths.LogPath, $"[{DateTime.Now:O}] {message}\r\n");
+        }
+        catch
+        {
+            // 诊断日志写失败不能影响正常功能
+        }
+    }
+
     private static void ReportUnexpected(Exception? exception, string source)
     {
         if (exception is null)
@@ -471,16 +575,7 @@ public partial class App : Application
 
     private static void Log(Exception exception)
     {
-        try
-        {
-            AppPaths.Ensure();
-            RotateLogIfNeeded();
-            File.AppendAllText(AppPaths.LogPath, $"[{DateTime.Now:O}] {exception}\r\n");
-        }
-        catch
-        {
-            // 日志失败忽略
-        }
+        LogMessage(exception.ToString());
     }
 
     /// <summary>error.log 超过 1MB 就滚成 error.log.1，避免长年累月无限增长。</summary>

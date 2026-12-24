@@ -7,6 +7,25 @@ using ToDooo.ViewModels;
 namespace ToDooo.Services.Cli;
 
 /// <summary>
+/// CLI 访问 iCloud 提醒列表的抽象。列表读写依赖 Reminders.Core，而 CliCommands 也会被
+/// 单元测试工程直接链接，所以在边界上只保留纯 DTO 接口。
+/// </summary>
+public interface IReminderListGateway
+{
+    Task<ReminderListCollectionDto> GetListsAsync(CancellationToken token = default);
+
+    Task<ReminderListCollectionDto> CreateListAsync(string title, string? color, CancellationToken token = default);
+
+    Task<ReminderListCollectionDto> UpdateListAsync(
+        string id,
+        string? title,
+        string? color,
+        CancellationToken token = default);
+
+    Task<ReminderListCollectionDto> DeleteListAsync(string id, CancellationToken token = default);
+}
+
+/// <summary>
 /// td.exe 命令的实际执行者。
 ///
 /// 这里不碰任何 WinUI 类型，只依赖视图模型与同步服务，所以命令语义可以像 TodoViewModelTests
@@ -20,17 +39,26 @@ public sealed class CliCommands
     private readonly Func<int, string> _tagName;
     private readonly CalendarSyncService? _calendarSync;
     private readonly string _appVersion;
+    private readonly IReminderListGateway? _reminderLists;
+    private readonly Action? _reminderListsChanged;
+    private readonly Action<string>? _reminderListDeleted;
 
     public CliCommands(
         MainViewModel viewModel,
         Func<int, string> tagName,
         CalendarSyncService? calendarSync,
-        string appVersion)
+        string appVersion,
+        IReminderListGateway? reminderLists = null,
+        Action? reminderListsChanged = null,
+        Action<string>? reminderListDeleted = null)
     {
         _viewModel = viewModel;
         _tagName = tagName;
         _calendarSync = calendarSync;
         _appVersion = appVersion;
+        _reminderLists = reminderLists;
+        _reminderListsChanged = reminderListsChanged;
+        _reminderListDeleted = reminderListDeleted;
     }
 
     /// <summary>命令表。新增命令只需要在这里加一行，CLI 侧不用改协议。</summary>
@@ -71,13 +99,13 @@ public sealed class CliCommands
             case "schema":
                 return BuildSchema();
             case "todo.add":
-                return AddTodo(args);
+                return await AddTodo(args, token);
             case "todo.list":
-                return ListTodos(args);
+                return await ListTodos(args, token);
             case "todo.show":
                 return new TodoResultDto { Todo = ToDto(RequireTodo(args)) };
             case "todo.update":
-                return UpdateTodo(args);
+                return await UpdateTodo(args, token);
             case "todo.done":
                 return SetDone(args, done: true);
             case "todo.undone":
@@ -96,6 +124,17 @@ public sealed class CliCommands
                 return await DeleteEventAsync(args, token).ConfigureAwait(false);
             case "cal.sync":
                 return await SyncCalendarAsync(token).ConfigureAwait(false);
+            case "lists":
+            case "lists.list":
+                return await ListReminderListsAsync(token);
+            case "lists.add":
+                return await CreateReminderListAsync(args, token);
+            case "lists.update":
+            case "lists.rename":
+            case "lists.color":
+                return await UpdateReminderListAsync(args, request.Cmd, token);
+            case "lists.delete":
+                return await DeleteReminderListAsync(args, token);
             default:
                 throw new CliException(CliErrorCodes.Unsupported,
                     $"未知命令：{request.Cmd}。用 td --help 看支持哪些。");
@@ -104,7 +143,7 @@ public sealed class CliCommands
 
     // ---- 待办 ---------------------------------------------------------------
 
-    private object AddTodo(CliArgs args)
+    private async Task<object> AddTodo(CliArgs args, CancellationToken token)
     {
         var title = CleanTitle(args.Text("title"));
         if (title.Length == 0)
@@ -126,6 +165,15 @@ public sealed class CliCommands
             Note = args.Text("note")?.Trim() ?? string.Empty,
             DedupeKey = dedupeKey,
         };
+
+        if (args.Has("list"))
+        {
+            var selector = args.Text("list");
+            var gateway = RequireReminderLists();
+            var lists = await gateway.GetListsAsync(token);
+            var list = ResolveList(lists, selector, "todo add --list");
+            ApplyList(item, list);
+        }
 
         if (args.Has("due"))
         {
@@ -161,13 +209,22 @@ public sealed class CliCommands
         return new TodoResultDto { Todo = ToDto(item) };
     }
 
-    private object ListTodos(CliArgs args)
+    private async Task<object> ListTodos(CliArgs args, CancellationToken token)
     {
         var filter = (args.Text("filter") ?? "all").ToLowerInvariant();
         var now = DateTime.Now;
         var today = now.Date;
 
         IEnumerable<TodoItem> items = _viewModel.AllItems;
+
+        if (args.Has("list"))
+        {
+            var gateway = RequireReminderLists();
+            var lists = await gateway.GetListsAsync(token);
+            var list = ResolveList(lists, args.Text("list"), "todo list --list");
+            items = items.Where(item => string.Equals(item.CloudListId, list.Id, StringComparison.Ordinal));
+        }
+
         items = filter switch
         {
             "all" => items,
@@ -199,7 +256,7 @@ public sealed class CliCommands
         return new TodoListDto { Todos = page, Skipped = matched.Count - page.Count };
     }
 
-    private object UpdateTodo(CliArgs args)
+    private async Task<object> UpdateTodo(CliArgs args, CancellationToken token)
     {
         var item = RequireTodo(args);
 
@@ -226,6 +283,24 @@ public sealed class CliCommands
         var tag = args.Has("tag") ? ResolveTag(args.Text("tag")) : item.TagIndex;
 
         _viewModel.ApplyEdit(item, title, due, recurrence, important, tag, note);
+
+        if (args.Has("list"))
+        {
+            var gateway = RequireReminderLists();
+            var lists = await gateway.GetListsAsync(token);
+            var list = ResolveList(lists, args.Text("list"), "todo update --list");
+            if (!string.Equals(item.CloudListId, list.Id, StringComparison.Ordinal))
+            {
+                var moved = await _viewModel.MoveItemToCloudListAsync(
+                    item, list.Id, list.Title, list.Color, list.Position);
+                if (!moved)
+                {
+                    throw new CliException(CliErrorCodes.Unsupported,
+                        "这条待办在当前数据源里没有云端列表归属，不能通过 CLI 移动到别的 iCloud 列表。");
+                }
+            }
+        }
+
         return new TodoResultDto { Todo = ToDto(item) };
     }
 
@@ -357,6 +432,174 @@ public sealed class CliCommands
 
         _viewModel.DeleteSubtask(parent, subtask);
         return new TodoResultDto { Todo = ToDto(parent) };
+    }
+
+    // ---- 提醒列表 ------------------------------------------------------------
+
+    private IReminderListGateway RequireReminderLists() =>
+        _reminderLists ?? throw new CliException(CliErrorCodes.Unsupported,
+            "当前没有 iCloud 提醒列表服务，不能管理列表或指定列表。");
+
+    private async Task<object> ListReminderListsAsync(CancellationToken token)
+    {
+        var gateway = RequireReminderLists();
+        return await gateway.GetListsAsync(token);
+    }
+
+    private async Task<object> CreateReminderListAsync(CliArgs args, CancellationToken token)
+    {
+        var title = CleanTitle(args.Text("title"));
+        if (title.Length == 0)
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists add 需要列表名称：td lists add \"工作\"。");
+        }
+
+        var gateway = RequireReminderLists();
+        var result = await gateway.CreateListAsync(title, args.Text("color"), token);
+        _reminderListsChanged?.Invoke();
+        return result;
+    }
+
+    private async Task<object> UpdateReminderListAsync(
+        CliArgs args,
+        string command,
+        CancellationToken token)
+    {
+        var selector = args.Text("id");
+        if (string.IsNullOrWhiteSpace(selector))
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists update 需要列表 ID 或名称：td lists update \"工作\" --title \"新名称\"。");
+        }
+
+        var title = args.Has("title") ? CleanTitle(args.Text("title")) : null;
+        if (title is { Length: 0 })
+        {
+            throw new CliException(CliErrorCodes.InvalidInput, "列表名称不能为空。");
+        }
+
+        var color = args.Has("color") ? args.Text("color") : null;
+        if (command == "lists.rename" && title is null)
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists rename 需要新名称：td lists rename <id或名称> \"新名称\"。");
+        }
+
+        if (command == "lists.color" && string.IsNullOrWhiteSpace(color))
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists color 需要颜色：td lists color <id或名称> blue（也收中文名或 #007AFF）。");
+        }
+
+        if (title is null && string.IsNullOrWhiteSpace(color))
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists update 至少要给 --title 或 --color。");
+        }
+
+        var gateway = RequireReminderLists();
+        var lists = await gateway.GetListsAsync(token);
+        var list = ResolveList(lists, selector, $"lists {command[(command.IndexOf('.') + 1)..]}");
+
+        var sameTitle = title is null || string.Equals(title, list.Title, StringComparison.Ordinal);
+        var sameColor = string.IsNullOrWhiteSpace(color) ||
+            (list.ColorKey is not null && string.Equals(color.Trim(), list.ColorKey, StringComparison.OrdinalIgnoreCase)) ||
+            string.Equals(color.Trim(), list.Color, StringComparison.OrdinalIgnoreCase);
+        if (sameTitle && sameColor)
+        {
+            return lists;
+        }
+
+        var result = await gateway.UpdateListAsync(list.Id, sameTitle ? null : title, sameColor ? null : color, token);
+        _reminderListsChanged?.Invoke();
+        return result;
+    }
+
+    private async Task<object> DeleteReminderListAsync(CliArgs args, CancellationToken token)
+    {
+        var selector = args.Text("id");
+        if (string.IsNullOrWhiteSpace(selector))
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                "lists delete 需要列表 ID 或名称：td lists delete \"工作\" --force。");
+        }
+
+        var gateway = RequireReminderLists();
+        var lists = await gateway.GetListsAsync(token);
+        var list = ResolveList(lists, selector, "lists delete");
+
+        if (!args.Flag("force"))
+        {
+            var detail = list.TotalCount > 0 ? $"及其中 {list.TotalCount} 条提醒事项" : string.Empty;
+            throw new CliException(CliErrorCodes.Confirm,
+                $"删除列表「{list.Title}」{detail}会同步到所有 Apple 设备且无法撤销，要加 --force 确认。");
+        }
+
+        await gateway.DeleteListAsync(list.Id, token);
+        if (_reminderListDeleted is not null)
+        {
+            _reminderListDeleted(list.Id);
+        }
+        else
+        {
+            _reminderListsChanged?.Invoke();
+        }
+
+        return new ReminderListDeleteDto
+        {
+            Id = list.Id,
+            Deleted = true,
+            RemovedReminderCount = list.TotalCount,
+        };
+    }
+
+    private static ReminderListDto ResolveList(
+        ReminderListCollectionDto collection,
+        string? selector,
+        string context)
+    {
+        var value = selector?.Trim() ?? string.Empty;
+        if (value.Length == 0)
+        {
+            throw new CliException(CliErrorCodes.Usage,
+                $"{context} 需要列表名称或 ID。");
+        }
+
+        var byId = collection.Lists.FirstOrDefault(list =>
+            string.Equals(list.Id, value, StringComparison.Ordinal));
+        if (byId is not null)
+        {
+            return byId;
+        }
+
+        var byTitle = collection.Lists
+            .Where(list => string.Equals(list.Title, value, StringComparison.CurrentCultureIgnoreCase))
+            .ToList();
+        if (byTitle.Count == 1)
+        {
+            return byTitle[0];
+        }
+
+        if (byTitle.Count > 1)
+        {
+            throw new CliException(CliErrorCodes.InvalidInput,
+                $"有多个叫「{value}」的提醒列表，请改用列表 ID：{string.Join("、", byTitle.Select(list => list.Id))}。");
+        }
+
+        var choices = collection.Lists.Select(list => list.Title).Where(title => title.Length > 0).ToList();
+        throw new CliException(CliErrorCodes.NotFound,
+            choices.Count == 0
+                ? $"没有叫「{value}」的提醒列表；当前还没有列表，用 td lists add 创建。"
+                : $"没有叫「{value}」的提醒列表。现有列表：{string.Join("、", choices)}。");
+    }
+
+    private static void ApplyList(TodoItem item, ReminderListDto list)
+    {
+        item.CloudListId = list.Id;
+        item.CloudListTitle = list.Title;
+        item.CloudListColor = list.Color;
+        item.CloudListRank = list.Position;
     }
 
     // ---- 日历 ---------------------------------------------------------------
@@ -792,16 +1035,16 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.add",
-                Usage = "td todo add <标题> [--due 明天9点] [--note ...] [--important] [--tag ...] [--repeat ...] [--dedupe-key ...]",
-                Summary = "新建待办；带 --dedupe-key 时同样的键只落一条",
-                Args = new List<string> { "title", "note", "due", "important", "tag", "repeat", "dedupe-key" },
+                Usage = "td todo add <标题> [--list <列表名|id>] [--due 明天9点] [--note ...] [--important] [--tag ...] [--repeat ...] [--dedupe-key ...]",
+                Summary = "新建待办；--list 指定 iCloud 提醒列表，带 --dedupe-key 时同样的键只落一条",
+                Args = new List<string> { "title", "list", "note", "due", "important", "tag", "repeat", "dedupe-key" },
             },
             new()
             {
                 Cmd = "todo.list",
-                Usage = "td todo list [--filter all|open|done|overdue|today] [--tag ...] [--search ...] [--limit N]",
-                Summary = "列待办，按界面排序",
-                Args = new List<string> { "filter", "tag", "search", "limit" },
+                Usage = "td todo list [--list <列表名|id>] [--filter all|open|done|overdue|today] [--tag ...] [--search ...] [--limit N]",
+                Summary = "列待办，按界面排序；--list 只看某个 iCloud 提醒列表",
+                Args = new List<string> { "list", "filter", "tag", "search", "limit" },
             },
             new()
             {
@@ -813,9 +1056,9 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.update",
-                Usage = "td todo update <id> [--title ...] [--note ...] [--due ...] [--clear-due] [--important ...] [--tag ...] [--repeat ...]",
-                Summary = "只改给出的字段",
-                Args = new List<string> { "id", "title", "note", "due", "clear-due", "important", "tag", "repeat" },
+                Usage = "td todo update <id> [--list <列表名|id>] [--title ...] [--note ...] [--due ...] [--clear-due] [--important ...] [--tag ...] [--repeat ...]",
+                Summary = "只改给出的字段；--list 会把待办真正迁移到另一个 iCloud 列表",
+                Args = new List<string> { "id", "list", "title", "note", "due", "clear-due", "important", "tag", "repeat" },
             },
             new()
             {
@@ -929,12 +1172,61 @@ public sealed class CliCommands
                 Summary = "立刻与 iCloud 双向同步；没连账号或凭据失效时给 7",
                 Args = new List<string>(),
             },
+            new()
+            {
+                Cmd = "lists",
+                Usage = "td lists",
+                Summary = "列出 iCloud 提醒列表（含颜色、未完成/总数、默认列表）",
+                Args = new List<string>(),
+            },
+            new()
+            {
+                Cmd = "lists.list",
+                Usage = "td lists list",
+                Summary = "同 td lists",
+                Args = new List<string>(),
+            },
+            new()
+            {
+                Cmd = "lists.add",
+                Usage = "td lists add <名称> [--color blue]",
+                Summary = "新建提醒列表；颜色可给调色板键、中文名或 #RRGGBB，默认蓝色",
+                Args = new List<string> { "title", "color" },
+            },
+            new()
+            {
+                Cmd = "lists.update",
+                Usage = "td lists update <id|名称> [--title ...] [--color ...]",
+                Summary = "修改列表名称和/或颜色",
+                Args = new List<string> { "id", "title", "color" },
+            },
+            new()
+            {
+                Cmd = "lists.rename",
+                Usage = "td lists rename <id|名称> <新名称>",
+                Summary = "重命名提醒列表（lists update --title 的别名）",
+                Args = new List<string> { "id", "title" },
+            },
+            new()
+            {
+                Cmd = "lists.color",
+                Usage = "td lists color <id|名称> <颜色>",
+                Summary = "修改列表颜色（lists update --color 的别名）",
+                Args = new List<string> { "id", "color" },
+            },
+            new()
+            {
+                Cmd = "lists.delete",
+                Usage = "td lists delete <id|名称> --force",
+                Summary = "删除提醒列表及其中所有提醒事项，必须带 --force",
+                Args = new List<string> { "id", "force" },
+            },
         },
         ExitCodes = new Dictionary<string, string>
         {
             ["0"] = "成功",
             ["2"] = "参数不对，或者需要 --force 确认",
-            ["3"] = "找不到（待办 / 子任务 / 日程 / 日历）",
+            ["3"] = "找不到（待办 / 子任务 / 日程 / 日历 / 提醒列表）",
             ["5"] = "app 不可用、超时，或者网络不通（可重试）",
             ["6"] = "已经存到本机但还没推到云端（之后会自动补传）",
             ["7"] = "要用户处理 iCloud 账号或密码，重试没用",
@@ -947,6 +1239,8 @@ public sealed class CliCommands
             "app 没在跑时会用 /bg 静默拉起再重试；加 --no-start 可以关掉这个行为。",
             "同一个 --dedupe-key 只会落一条待办，重试是安全的。",
             "删除类命令必须带 --force。",
+            "td lists 管理 iCloud 提醒列表；修改名称/颜色/创建/删除会立刻写入 iCloud，需要网络。",
+            "列表选择器先按 ID 精确匹配，再按名称忽略大小写匹配；同名列表必须用 ID。",
         },
     };
 
@@ -1056,6 +1350,9 @@ public sealed class CliCommands
     {
         Id = item.Id,
         Title = item.Title,
+        ListId = string.IsNullOrWhiteSpace(item.CloudListId) ? null : item.CloudListId,
+        ListTitle = string.IsNullOrWhiteSpace(item.CloudListTitle) ? null : item.CloudListTitle,
+        ListColor = string.IsNullOrWhiteSpace(item.CloudListColor) ? null : item.CloudListColor,
         Note = string.IsNullOrWhiteSpace(item.Note) ? null : item.Note,
         Done = item.IsDone,
         Important = item.IsImportant,

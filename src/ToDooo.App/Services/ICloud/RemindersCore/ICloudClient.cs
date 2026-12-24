@@ -6,6 +6,7 @@ internal sealed partial class ICloudClient : IDisposable
 {
     private readonly SecretStore secrets;
     private readonly Func<HttpMessageHandler>? handlerFactory;
+    private readonly object persistGate = new();
     private AppleAuth auth;
     private SecretStore RegionSecrets => secrets.ForRegion(Region);
     public string Account { get; private set; }
@@ -29,7 +30,7 @@ internal sealed partial class ICloudClient : IDisposable
         auth.Dispose(); auth = new AppleAuth(null, handlerFactory, region); Account = account; Connected = false; PendingTwoFactor = false;
         auth.Diagnostic += message => Diagnostic?.Invoke(message);
     }
-    public JsonObject Status => new() { ["authenticated"] = Connected && !PendingTwoFactor, ["apple_id"] = Account, ["icloud_region"] = Region.Id, ["needs_2fa"] = PendingTwoFactor, ["trusted_session"] = auth.State.Flag("trusted_session"), ["restoring"] = Restoring, ["can_restore"] = RegionSecrets.HasPassword(Account), ["two_factor"] = auth.TwoFactorStatus };
+    public JsonObject Status => new() { ["authenticated"] = Connected && !PendingTwoFactor, ["apple_id"] = Account, ["icloud_region"] = Region.Id, ["needs_2fa"] = PendingTwoFactor, ["trusted_session"] = auth.TrustedSession, ["restoring"] = Restoring, ["can_restore"] = RegionSecrets.HasPassword(Account), ["two_factor"] = auth.TwoFactorStatus };
     public async Task<JsonNode> Connect(string? password, bool remember, bool acceptTerms, CancellationToken token)
     {
         password ??= RegionSecrets.Password(Account) ?? throw new CoreException("AUTH_REQUIRED", "No saved iCloud credential is available").WithPresentation("ErrorMissingSavedICloudCredential");
@@ -90,7 +91,14 @@ internal sealed partial class ICloudClient : IDisposable
     private static Task CheckBrowserAccess(AppleAuth session, CancellationToken token) =>
         session.State.Flag("browser_cookie_session") && !session.State.Flag("trusted_session")
             ? new CloudKit(session).CheckAccess(token) : Task.CompletedTask;
-    internal void Persist() { auth.SaveCookies(); RegionSecrets.Session(Account, auth.State.ToJsonString()); }
+    internal void Persist()
+    {
+        lock (persistGate)
+        {
+            auth.SaveCookies();
+            RegionSecrets.Session(Account, auth.SerializeState());
+        }
+    }
     public void Invalidate() { Connected = false; PendingTwoFactor = false; }
     public void SignOut() { RegionSecrets.Delete(Account); Invalidate(); auth.Dispose(); auth = new AppleAuth(null, handlerFactory, Region); auth.Diagnostic += message => Diagnostic?.Invoke(message); }
     private CloudKit Cloud => Connected && !PendingTwoFactor ? new(auth) : throw new CoreException("AUTH_REQUIRED", "Not signed in to iCloud").WithPresentation("ErrorNotSignedInToICloud");

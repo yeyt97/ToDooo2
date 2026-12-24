@@ -98,6 +98,9 @@ public sealed class AppSettings
 
     public int ThemeMode { get; set; }
 
+    /// <summary>首次启动初始化向导是否已完成；完成或成功登录后置为 true。</summary>
+    public bool OnboardingCompleted { get; set; }
+
     /// <summary>新建日程时默认选中的日历（来源 Href）；空表示用第一个可见日历。</summary>
     public string DefaultCalendarHref { get; set; } = string.Empty;
 

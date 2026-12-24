@@ -14,6 +14,7 @@
     <SolidColorBrush x:Key="TextMutedBrush" Color="#939DA9" />
     <SolidColorBrush x:Key="DividerBrush" Color="#1AFFFFFF" />
     <SolidColorBrush x:Key="OverdueBrush" Color="#F2C94C" />
+    <SolidColorBrush x:Key="SyncErrorBrush" Color="#FF5C5C" />
     <SolidColorBrush x:Key="HoverBrush" Color="#14FFFFFF" />
     <SolidColorBrush x:Key="PressedBrush" Color="#20FFFFFF" />
     <SolidColorBrush x:Key="LayerFillSecondaryBrush" Color="#0BFFFFFF" />

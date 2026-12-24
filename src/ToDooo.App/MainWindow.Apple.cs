@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -17,6 +18,8 @@ public sealed partial class MainWindow
 {
     private bool _appleShowCompleted;
     private bool _icloudSyncRunning;
+    private bool _icloudSyncFailed;
+    private string _icloudSyncFailureMessage = string.Empty;
     private bool _appleReloadDeferred;
     private bool _logoHovered;
     private AppleTodoRepository AppleRepository => (AppleTodoRepository)_repository;
@@ -34,27 +37,32 @@ public sealed partial class MainWindow
         ApplyTodoListLayout();
         ViewModel.RefreshCardVisuals();
         // Keep the original list scroll and live input untouched when a periodic sync finds no change.
-        AppleRepository.Service.EventReceived += (name, _) =>
+        AppleRepository.Service.EventReceived += (name, data) =>
         {
-            if (name is not ("sync_started" or "sync_finished" or "sync_error")) return;
-            _dispatcher.TryEnqueue(() => HandleAppleSyncEvent(name));
+            if (name is not ("sync_started" or "sync_finished" or "sync_error" or "sync_warning")) return;
+            var payload = data.Clone();
+            _dispatcher.TryEnqueue(() => HandleAppleSyncEvent(name, payload));
         };
     }
 
-    private void HandleAppleSyncEvent(string name)
+    private void HandleAppleSyncEvent(string name, JsonElement data)
     {
         if (name == "sync_started")
         {
             _icloudSyncRunning = true;
+            _icloudSyncFailed = false;
+            _icloudSyncFailureMessage = string.Empty;
             UpdateCloudSyncStatus();
             return;
         }
 
         _icloudSyncRunning = false;
-        UpdateCloudSyncStatus();
-        if (name == "sync_error")
+        if (name is "sync_error" or "sync_warning")
         {
-            CompletePendingTabAddFromSync(success: false);
+            _icloudSyncFailed = true;
+            _icloudSyncFailureMessage = DescribeSyncFailure(data);
+            App.LogMessage($"reminder sync {name}: {data.GetRawText()}");
+            UpdateCloudSyncStatus();
             return;
         }
 
@@ -63,11 +71,11 @@ public sealed partial class MainWindow
             return;
         }
 
-        CompletePendingTabAddFromSync(success: true);
+        _icloudSyncFailed = false;
+        _icloudSyncFailureMessage = string.Empty;
+        UpdateCloudSyncStatus();
         if (_tabAddPendingItem is not null ||
-            _tabComposerPhase is TabComposerPhase.Collapsing or
-                TabComposerPhase.Syncing or
-                TabComposerPhase.Success)
+            _tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
         {
             _appleReloadDeferred = true;
             return;
@@ -98,9 +106,7 @@ public sealed partial class MainWindow
         if (!_appleReloadDeferred ||
             _cloudReorderInProgress ||
             _tabAddPendingItem is not null ||
-            _tabComposerPhase is TabComposerPhase.Collapsing or
-                TabComposerPhase.Syncing or
-                TabComposerPhase.Success)
+            _tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
         {
             return;
         }
@@ -115,9 +121,17 @@ public sealed partial class MainWindow
     private void UpdateCloudSyncStatus()
     {
         var active = _icloudSyncRunning || _cloudReorderInProgress;
-        AutomationProperties.SetName(SyncStatusButton, active ? "正在同步提醒事项" : "同步提醒事项");
-        ToolTipService.SetToolTip(SyncStatusButton,
-            active ? (_cloudReorderInProgress ? "正在同步列表…" : "正在同步…") : "同步提醒事项");
+        var failed = !active && _icloudSyncFailed;
+        var tooltip = active
+            ? (_cloudReorderInProgress ? "正在同步列表…" : "正在同步…")
+            : failed
+                ? (_icloudSyncFailureMessage.Length > 0
+                    ? $"同步失败：{_icloudSyncFailureMessage}\n点击重试"
+                    : "同步失败，点击重试")
+                : "同步提醒事项";
+        AutomationProperties.SetName(SyncStatusButton,
+            active ? "正在同步提醒事项" : failed ? "同步失败，点击重试" : "同步提醒事项");
+        ToolTipService.SetToolTip(SyncStatusButton, tooltip);
         UpdateLogoSyncVisual(active);
 
         var visual = ElementCompositionPreview.GetElementVisual(SyncStatusSpinnerHost);
@@ -151,9 +165,36 @@ public sealed partial class MainWindow
 
     private void UpdateLogoSyncVisual(bool active)
     {
-        var showSync = active || _logoHovered;
-        LogoMark.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
-        SyncStatusSpinnerHost.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
+        var failed = !active && _icloudSyncFailed;
+        var showSpinner = active || (!failed && _logoHovered);
+        LogoMark.Visibility = showSpinner || failed ? Visibility.Collapsed : Visibility.Visible;
+        SyncStatusSpinnerHost.Visibility = showSpinner ? Visibility.Visible : Visibility.Collapsed;
+        SyncFailureIcon.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string DescribeSyncFailure(JsonElement data)
+    {
+        try
+        {
+            if (data.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var key in new[] { "message", "detail", "error" })
+                {
+                    if (data.TryGetProperty(key, out var value) &&
+                        value.ValueKind == JsonValueKind.String &&
+                        value.GetString()?.Trim() is { Length: > 0 } text)
+                    {
+                        return text.Length > 160 ? text[..160] + "…" : text;
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 事件数据异常时仍显示通用失败提示。
+        }
+
+        return string.Empty;
     }
 
     private void ReloadAppleList()
@@ -163,6 +204,30 @@ public sealed partial class MainWindow
         RefreshCloudTabs();
         RestoreExpandedSubtasks();
         UpdateFilterVisuals();
+    }
+
+    private void RefreshTodoListsFromSettings()
+    {
+        _dispatcher.TryEnqueue(() =>
+        {
+            ReloadAppleList();
+            _settingsWindow?.RefreshTodoListOptions();
+        });
+    }
+
+    /// <summary>CLI 删除提醒列表后，把只属于这个列表的本地界面状态一起清掉。</summary>
+    private void HandleReminderListDeleted(string listId)
+    {
+        _settings.Current.HiddenTodoListIds?.RemoveAll(id =>
+            string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.CollapsedTodoListIds?.RemoveAll(id =>
+            string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.TodoTabOrder?.RemoveAll(id =>
+            string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Current.CalendarHiddenTodoListIds?.RemoveAll(id =>
+            string.Equals(id, listId, StringComparison.Ordinal));
+        _settings.Save();
+        RefreshTodoListsFromSettings();
     }
 
     private IReadOnlyList<Views.TodoListOption> GetTodoListOptions()

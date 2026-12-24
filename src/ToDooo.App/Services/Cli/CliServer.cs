@@ -138,8 +138,12 @@ public sealed class CliServer : IDisposable
                 $"td 的协议版本是 {request.Protocol}，app 是 {CliProtocol.Version}。装同一版的 td 和 ToDooo。");
         }
 
-        // 写日程要连 iCloud，跟纯本地的待办不是一个量级，单独给宽一点的时间。
-        var timeout = request.Cmd.StartsWith("cal.", StringComparison.Ordinal)
+        // 写日程、管理 iCloud 提醒列表都要真的连云端，单独给宽一点的时间。
+        var touchesICloud = request.Cmd.StartsWith("cal.", StringComparison.Ordinal) ||
+            request.Cmd.StartsWith("lists", StringComparison.Ordinal) ||
+            ((request.Cmd == "todo.add" || request.Cmd == "todo.update") &&
+                request.Args.Keys.Any(key => string.Equals(key, "list", StringComparison.OrdinalIgnoreCase)));
+        var timeout = touchesICloud
             ? CalendarTimeout
             : RequestTimeout;
 

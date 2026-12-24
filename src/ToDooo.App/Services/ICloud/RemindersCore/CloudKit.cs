@@ -88,7 +88,7 @@ internal sealed class CloudKit(
         var records = new JsonArray(); var seen = new HashSet<string>(); string? marker = null;
         while (true)
         {
-            var body = new JsonObject { ["query"] = new JsonObject { ["recordType"] = type, ["filterBy"] = filters.DeepClone() }, ["zoneID"] = recordZone, ["resultsLimit"] = 200 };
+            var body = new JsonObject { ["query"] = new JsonObject { ["recordType"] = type, ["filterBy"] = filters.DeepClone() }, ["zoneID"] = recordZone.DeepClone(), ["resultsLimit"] = 200 };
             if (marker is not null) body["continuationMarker"] = marker;
             var response = await Post("records/query", body, token); var items = response.Array("records"); Reject(items);
             foreach (var r in items) if (r?["recordName"] is not null) records.Add(r.DeepClone());
@@ -101,7 +101,7 @@ internal sealed class CloudKit(
         var retries = 0;
         while (true)
         {
-            var zone = new JsonObject { ["zoneID"] = recordZone, ["desiredRecordTypes"] = new JsonArray(types.Select(t => JsonValue.Create(t)).ToArray()) };
+            var zone = new JsonObject { ["zoneID"] = recordZone.DeepClone(), ["desiredRecordTypes"] = new JsonArray(types.Select(t => JsonValue.Create(t)).ToArray()) };
             if (types.Length == 0) zone["desiredKeys"] = new JsonArray(); if (marker is not null) zone["syncToken"] = marker;
             JsonNode response;
             try { response = await Post("changes/zone", new JsonObject { ["zones"] = new JsonArray(zone), ["resultsLimit"] = 200 }, token); }
@@ -120,23 +120,23 @@ internal sealed class CloudKit(
     }
     public async Task<string?> Cursor(CancellationToken token)
     {
-        var response = await Post("records/query", new JsonObject { ["query"] = J.Node(new { recordType = "reminderList" }), ["zoneID"] = recordZone, ["resultsLimit"] = 1 }, token); Reject([response]);
+        var response = await Post("records/query", new JsonObject { ["query"] = J.Node(new { recordType = "reminderList" }), ["zoneID"] = recordZone.DeepClone(), ["resultsLimit"] = 1 }, token); Reject([response]);
         return response.Text("syncToken") is { Length: > 0 } cursor ? cursor : (await Changes(null, [], token)).Cursor;
     }
     public async Task CheckAccess(CancellationToken token)
     {
         // Validate access without writes or downloading the full change history.
-        var response = await Post("records/query", new JsonObject { ["query"] = J.Node(new { recordType = "reminderList" }), ["zoneID"] = recordZone, ["resultsLimit"] = 1 }, token);
+        var response = await Post("records/query", new JsonObject { ["query"] = J.Node(new { recordType = "reminderList" }), ["zoneID"] = recordZone.DeepClone(), ["resultsLimit"] = 1 }, token);
         Reject([response]); Reject(response.Array("records"));
     }
     public async Task<JsonArray> Lookup(string id, CancellationToken token)
     {
-        var response = await Post("records/lookup", new JsonObject { ["records"] = new JsonArray(J.Node(new { recordName = id })), ["zoneID"] = recordZone }, token); var rows = response.Array("records"); Reject(rows); return rows;
+        var response = await Post("records/lookup", new JsonObject { ["records"] = new JsonArray(J.Node(new { recordName = id })), ["zoneID"] = recordZone.DeepClone() }, token); var rows = response.Array("records"); Reject(rows); return rows;
     }
     public async Task<JsonArray> LookupMany(IEnumerable<string> ids, CancellationToken token, bool allowMissing = false, bool requireAcknowledgement = false)
     {
         var requested = ids.Distinct().ToArray();
-        var response = await Post("records/lookup", new JsonObject { ["records"] = new JsonArray(requested.Select(id => J.Node(new { recordName = id })).ToArray()), ["zoneID"] = recordZone }, token);
+        var response = await Post("records/lookup", new JsonObject { ["records"] = new JsonArray(requested.Select(id => J.Node(new { recordName = id })).ToArray()), ["zoneID"] = recordZone.DeepClone() }, token);
         var rows = response.Array("records");
         if (requireAcknowledgement && requested.Any(id => !rows.Any(row => row.Text("recordName") == id)))
             throw new CoreException("NETWORK", "iCloud did not return every requested reminder. No local changes were discarded.").WithPresentation("ErrorDiscardRemindersMissing");
@@ -148,7 +148,7 @@ internal sealed class CloudKit(
     public async Task<JsonArray> Modify(JsonNode operation, CancellationToken token)
     {
         var operations = operation as JsonArray ?? new JsonArray(operation);
-        var response = await Post("records/modify", new JsonObject { ["operations"] = operations, ["zoneID"] = recordZone, ["atomic"] = true }, token); var rows = response.Array("records"); Reject(rows);
+        var response = await Post("records/modify", new JsonObject { ["operations"] = operations, ["zoneID"] = recordZone.DeepClone(), ["atomic"] = true }, token); var rows = response.Array("records"); Reject(rows);
         if (operations.Any(op => !rows.Any(r => r.Text("recordName") == op?["record"].Text("recordName"))))
             throw new CoreException("NETWORK", "iCloud did not acknowledge every changed record. The operation will be retried.").WithPresentation("ErrorICloudAcknowledgmentIncomplete");
         return rows;

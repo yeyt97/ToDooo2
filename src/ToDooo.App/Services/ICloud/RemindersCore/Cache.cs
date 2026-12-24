@@ -77,10 +77,17 @@ internal sealed partial class Cache : IDisposable
         get
         {
             var order = Settings.Array("list_order").Select(v => v?.ToString()).ToList();
-            var rows = Query("SELECT l.*, json_extract(raw.json, '$.fields.BadgeEmblem.value') AS badge_emblem, json_extract(raw.json, '$.fields.ReminderIDs.value') AS reminder_ids, (SELECT COUNT(*) FROM reminders r WHERE r.list_id=l.id AND r.completed=0 AND r.deleted=0) AS open_count FROM lists l LEFT JOIN related_records raw ON raw.id=l.id AND raw.record_type='List' ORDER BY l.position");
+            var rows = Query("SELECT l.*, raw.json AS related_json, json_extract(raw.json, '$.fields.BadgeEmblem.value') AS badge_emblem, json_extract(raw.json, '$.fields.ReminderIDs.value') AS reminder_ids, (SELECT COUNT(*) FROM reminders r WHERE r.list_id=l.id AND r.completed=0 AND r.deleted=0) AS open_count, (SELECT COUNT(*) FROM reminders r WHERE r.list_id=l.id AND r.deleted=0) AS total_count FROM lists l LEFT JOIN related_records raw ON raw.id=l.id AND raw.record_type='List' ORDER BY l.position");
             foreach (var row in rows.OfType<JsonObject>())
             {
                 row["reminder_ids"] = J.Parse(row.Text("reminder_ids")) as JsonArray ?? new JsonArray();
+                if (J.Parse(row.Text("related_json")) is { } related
+                    && CloudKit.Text(related, "Color") is { } rawColor
+                    && J.Parse(rawColor)?.Text("ckSymbolicColorName") is { Length: > 0 } colorKey)
+                {
+                    row["color_key"] = colorKey;
+                }
+                row.Remove("related_json");
             }
             return new JsonArray(rows.OrderBy(l => { var index = order.IndexOf(l.Text("id")); return index < 0 ? int.MaxValue : index; }).Select(l => l?.DeepClone()).ToArray());
         }
@@ -89,6 +96,27 @@ internal sealed partial class Cache : IDisposable
     {
         Execute("DELETE FROM lists");
         for (var i = 0; i < lists.Count; i++) { var l = lists[i]!; Execute("INSERT INTO lists(id,title,color_hex,count,is_group,position) VALUES(@p0,@p1,@p2,@p3,@p4,@p5)", l.Text("id"), l.Text("title"), l.Text("color_hex"), l.Number("count"), l.Flag("is_group"), i); }
+        return true;
+    });
+    public void CreateLocalList(string id, string title, string? colorHex) => Execute(
+        "INSERT INTO lists(id,title,color_hex,count,is_group,position) VALUES(@p0,@p1,@p2,0,0,(SELECT COUNT(*) FROM lists))",
+        id, title, colorHex);
+    public bool UpdateLocalList(string id, string? title, string? colorHex)
+    {
+        if (Query("SELECT 1 FROM lists WHERE id=@p0 LIMIT 1", id).Count == 0) return false;
+        Execute("UPDATE lists SET title=COALESCE(@p1,title), color_hex=COALESCE(@p2,color_hex) WHERE id=@p0", id, title, colorHex);
+        return true;
+    }
+    /// <summary>Drops a deleted list and everything that would still push edits for its reminders.</summary>
+    public bool PurgeListLocally(string id) => Transaction(() =>
+    {
+        if (Query("SELECT 1 FROM lists WHERE id=@p0 LIMIT 1", id).Count == 0) return false;
+        Execute("DELETE FROM conflicts WHERE reminder_id IN (SELECT id FROM reminders WHERE list_id=@p0)", id);
+        Execute("DELETE FROM tags WHERE reminder_id IN (SELECT id FROM reminders WHERE list_id=@p0)", id);
+        Execute("DELETE FROM outbox WHERE reminder_id IN (SELECT id FROM reminders WHERE list_id=@p0)", id);
+        Execute("DELETE FROM related_records WHERE id=@p0 OR id IN (SELECT id FROM reminders WHERE list_id=@p0)", id);
+        Execute("DELETE FROM lists WHERE id=@p0", id);
+        Execute("UPDATE reminders SET deleted=1, dirty=0 WHERE list_id=@p0 AND deleted=0", id);
         return true;
     });
     public JsonObject? Reminder(string id)

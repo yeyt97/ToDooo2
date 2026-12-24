@@ -31,37 +31,9 @@ public sealed partial class MainWindow
     private double _tabAddBurstDurationSeconds = 0.52;
     private bool _tabAddBurstRenderingHooked;
 
-    private void StartTabAddSpinner()
-    {
-        TabAddSyncGlyph.Opacity = 1;
-        TabAddCheckGlyph.Opacity = 0;
-        TabAddPlus.Opacity = 0;
-
-        var visual = ElementCompositionPreview.GetElementVisual(TabAddSyncGlyph);
-        visual.CenterPoint = new Vector3(9f, 9f, 0f);
-        visual.StopAnimation("RotationAngleInDegrees");
-        visual.RotationAngleInDegrees = 0f;
-
-        var spin = visual.Compositor.CreateScalarKeyFrameAnimation();
-        spin.Duration = TimeSpan.FromMilliseconds(820);
-        spin.InsertKeyFrame(0f, 0f);
-        spin.InsertKeyFrame(1f, 360f);
-        spin.IterationBehavior = Microsoft.UI.Composition.AnimationIterationBehavior.Forever;
-        visual.StartAnimation("RotationAngleInDegrees", spin);
-    }
-
-    private void StopTabAddSpinner()
-    {
-        var visual = ElementCompositionPreview.GetElementVisual(TabAddSyncGlyph);
-        visual.StopAnimation("RotationAngleInDegrees");
-        visual.RotationAngleInDegrees = 0f;
-        TabAddSyncGlyph.Opacity = 0;
-    }
-
     private void PlayTabAddSuccessBurst(Color accentColor, Action completed)
     {
         CancelTabAddSuccessBurst();
-        StopTabAddSpinner();
         TabAddCheckGlyph.Opacity = 1;
         TabAddPlus.Opacity = 0;
 

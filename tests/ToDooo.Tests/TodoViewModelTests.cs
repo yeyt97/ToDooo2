@@ -292,6 +292,32 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void SyncReloadDuringCompletionDelay_KeepsItemInPlace()
+    {
+        var scheduler = new ManualRemovalScheduler();
+        var viewModel = new MainViewModel(_repository, scheduleRemoval: scheduler.Schedule);
+        viewModel.Load();
+        viewModel.SetHideCompleted(true);
+        viewModel.Add("前一条");
+        viewModel.Add("选中的");
+        viewModel.Add("后一条");
+        var originalOrder = viewModel.Items.Select(item => item.Title).ToArray();
+        var middle = viewModel.Items[1];
+
+        viewModel.SetDone(middle, true);
+        Assert.Equal(originalOrder, viewModel.Items.Select(item => item.Title));
+
+        // 后台同步完成的刷新会重新过滤和排序；等待消失期间卡片不能跳到末尾。
+        viewModel.ReloadInPlace();
+        Assert.Equal(originalOrder, viewModel.Items.Select(item => item.Title));
+
+        scheduler.FirePending();
+        Assert.Equal(
+            originalOrder.Where(title => title != "选中的"),
+            viewModel.Items.Select(item => item.Title));
+    }
+
+    [Fact]
     public void DueText_LeavesOverdueToColour()
     {
         var item = new TodoItem { Title = "逾期任务", DueAt = DateTime.Now.AddHours(-1) };

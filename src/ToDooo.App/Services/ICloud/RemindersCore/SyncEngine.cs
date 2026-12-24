@@ -6,6 +6,7 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
 {
     // Refresh existing reminders whose floating due times were read as instants.
     private const string ReadProtocolVersion = "6";
+    private const int MaxParallelUploads = 4;
     private readonly SemaphoreSlim serial = new(1, 1);
     private long requested, completed;
     private int fullRequested;
@@ -23,6 +24,9 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
         try
         {
             if (Interlocked.Read(ref completed) >= ticket) return J.Node(new { coalesced = true });
+            // Announce before Push: queued edits can spend most of a sync in the
+            // upload phase, and the shell must show the spinner from the start.
+            emit("sync_started", J.Node(new { mode = full ? "full" : "delta", determinate = false }));
             while (true)
             {
                 var generation = Interlocked.Read(ref requested); var force = Interlocked.Exchange(ref fullRequested, 0) != 0;
@@ -77,7 +81,6 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
     private async Task<JsonNode> Pull(bool full, CancellationToken token)
     {
         var mode = full ? "full" : "delta";
-        emit("sync_started", J.Node(new { mode, determinate = false }));
         if (full) Progress("SyncProgressDownloadingAll", "Downloading reminders, lists, tags and repeat schedules...");
         else Progress("SyncProgressDownloadingChanges", "Downloading changed reminders...");
         // One paginated zone stream replaces N list queries and separate tag
@@ -96,77 +99,128 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
         emit("sync_downloaded", result.DeepClone());
         return result;
     }
+    private sealed record UploadOutcome(int Pushed, int Conflicts, bool Rejected, CoreException? Error);
+
     private async Task<JsonNode> Push(CancellationToken token)
     {
-        var pushed = 0; var conflicts = 0; var failed = 0; long afterSeq = 0; CoreException? rejected = null;
-        for (var i = 0; i < 100; i++)
+        var pushed = 0; var conflicts = 0; var failed = 0;
+        var processed = 0;
+        var attempted = new HashSet<long>();
+        CoreException? rejected = null;
+        while (processed < 100)
         {
-            var item = cache.NextUpload(afterSeq); if (item is null) break;
-            var seq = item.Number("seq"); var id = item.Required("reminder_id"); var payload = J.Parse(item.Text("payload")) as JsonObject ?? new();
-            afterSeq = seq;
-            // Upgrade already-queued completions before touching the network.
-            // Their history identity must survive retries just like new edits.
-            if (payload.Flag("completed") && payload.Text("completion_id") is null)
+            // NextUpload only returns queue heads: no earlier edit for the same
+            // reminder and no unacknowledged parent creation for a subtask.
+            // Picking a whole batch before awaiting keeps those guarantees while
+            // letting independent reminders upload in parallel.
+            var batch = new List<JsonObject>();
+            long afterSeq = 0;
+            while (batch.Count < MaxParallelUploads)
             {
-                payload["completion_id"] = "Reminder/" + Guid.NewGuid().ToString().ToUpperInvariant();
-                cache.Execute("UPDATE outbox SET payload=@p0 WHERE seq=@p1", payload.ToJsonString(), seq);
-            }
-            if (item.Text("op") == "update" && payload.ContainsKey("recurrence") && payload.Text("recurrence_id") is null)
-            {
-                payload["recurrence_id"] = Guid.NewGuid().ToString().ToUpperInvariant();
-                cache.Execute("UPDATE outbox SET payload=@p0 WHERE seq=@p1", payload.ToJsonString(), seq);
-            }
-            try
-            {
-                JsonObject remote;
-                if (item.Text("op") == "create") remote = await WithClient(() => client.Create(payload, token), token);
-                else if (item.Text("op") == "tag") remote = await WithClient(() => client.AddTag(id, payload, item.Text("base_tag"), token), token);
-                else if (item.Text("op") is "tags" or "repair_tags") remote = await WithClient(() => client.EditTags(id, payload, item.Text("base_tag"), token), token);
-                else if (item.Text("op") is "update" or "delete") remote = await WithClient(() => client.Update(id, item.Text("op") == "delete" ? new() { ["deleted"] = true } : payload, item.Text("base_tag"), token), token);
-                else { cache.Execute("DELETE FROM outbox WHERE seq=@p0", seq); continue; }
-                if (item.Text("op") == "create") cache.ReplaceId(id, remote.Required("id"));
-                cache.Acknowledge(seq, remote.Required("id"), remote.Text("change_tag")); cache.Upsert(remote); pushed++;
-                var savedRecords = (JsonArray)remote.Array("related_records").DeepClone();
-                if (remote["cloud_record"] is JsonObject savedRecord) savedRecords.Add(savedRecord.DeepClone());
-                if (savedRecords.Count > 0) cache.ApplyRecords(savedRecords);
-                if (remote["completed_occurrence"] is JsonObject occurrence) cache.Upsert(occurrence);
-            }
-            catch (CoreException ex) when (ex.Code == "CONFLICT")
-            {
-                var local = cache.Reminder(id) ?? new(); var remote = J.Parse(ex.Detail) ?? new JsonObject();
-                local["recurrence_edit"] = payload.ContainsKey("recurrence");
-                local["tags_edit"] = item.Text("op") is "tag" or "tags";
-                if (remote["recordName"] is not null)
+                var next = cache.NextUpload(afterSeq);
+                if (next is null)
                 {
-                    var tagRecords = remote["tag_records"]?.DeepClone();
-                    remote = ICloudClient.ToReminder(remote) ?? remote;
-                    if (tagRecords is not null)
-                    {
-                        remote["tag_records"] = tagRecords;
-                    }
+                    break;
                 }
-                cache.Transaction(() =>
+
+                var seq = next.Number("seq");
+                afterSeq = seq;
+                if (!attempted.Add(seq) || next is not JsonObject item)
                 {
-                    cache.Execute("INSERT INTO conflicts(reminder_id,local_json,remote_json,detected_at) VALUES(@p0,@p1,@p2,@p3)", id, local.ToJsonString(), remote.ToJsonString(), TimeUtil.Now);
-                    cache.Execute("DELETE FROM outbox WHERE seq=@p0", seq);
-                    if (remote["tag_records"] is JsonArray remoteTags && !cache.HasPendingTags(id))
-                        cache.ReplaceTagsInTransaction(id, remoteTags);
-                    if (remote.Text("id") is not null && cache.Pending(10000).All(p => p.Text("reminder_id") != id)) { cache.Execute("UPDATE reminders SET dirty=0 WHERE id=@p0", id); cache.Upsert(remote); }
-                    return true;
-                }); conflicts++; emit("conflict", J.Node(new { reminder_id = id }));
+                    continue;
+                }
+
+                batch.Add(item);
             }
-            catch (CoreException ex)
+
+            if (batch.Count == 0)
             {
-                cache.Execute("UPDATE outbox SET attempts=attempts+1,last_error=@p0 WHERE seq=@p1", ex.Message, seq); emit("push_failed", new JsonObject { ["reminder_id"] = id, ["error"] = ex.Body });
-                // A record rejection is local to this queued change. Preserve
-                // it and its dependent edits, and continue other reminders.
-                // Authentication and transport errors still abort/recover.
-                if (ex.Code is not ("OPERATION_REJECTED" or "BAD_REQUEST")) throw;
-                rejected ??= ex; failed++;
+                break;
+            }
+
+            var outcomes = await Task.WhenAll(batch.Select(item => UploadOne(item, token)));
+            foreach (var outcome in outcomes)
+            {
+                processed++;
+                pushed += outcome.Pushed;
+                conflicts += outcome.Conflicts;
+                if (outcome.Rejected)
+                {
+                    failed++;
+                    rejected ??= outcome.Error;
+                }
             }
         }
         var result = J.Node(new { pushed, conflicts, failed });
         if (rejected is not null) result["error"] = rejected.Body;
         return result;
+    }
+
+    private async Task<UploadOutcome> UploadOne(JsonObject item, CancellationToken token)
+    {
+        var seq = item.Number("seq"); var id = item.Required("reminder_id"); var payload = J.Parse(item.Text("payload")) as JsonObject ?? new();
+        // Upgrade already-queued completions before touching the network.
+        // Their history identity must survive retries just like new edits.
+        if (payload.Flag("completed") && payload.Text("completion_id") is null)
+        {
+            payload["completion_id"] = "Reminder/" + Guid.NewGuid().ToString().ToUpperInvariant();
+            cache.Execute("UPDATE outbox SET payload=@p0 WHERE seq=@p1", payload.ToJsonString(), seq);
+        }
+        if (item.Text("op") == "update" && payload.ContainsKey("recurrence") && payload.Text("recurrence_id") is null)
+        {
+            payload["recurrence_id"] = Guid.NewGuid().ToString().ToUpperInvariant();
+            cache.Execute("UPDATE outbox SET payload=@p0 WHERE seq=@p1", payload.ToJsonString(), seq);
+        }
+        try
+        {
+            JsonObject remote;
+            if (item.Text("op") == "create") remote = await WithClient(() => client.Create(payload, token), token);
+            else if (item.Text("op") == "tag") remote = await WithClient(() => client.AddTag(id, payload, item.Text("base_tag"), token), token);
+            else if (item.Text("op") is "tags" or "repair_tags") remote = await WithClient(() => client.EditTags(id, payload, item.Text("base_tag"), token), token);
+            else if (item.Text("op") is "update" or "delete") remote = await WithClient(() => client.Update(id, item.Text("op") == "delete" ? new() { ["deleted"] = true } : payload, item.Text("base_tag"), token), token);
+            else { cache.Execute("DELETE FROM outbox WHERE seq=@p0", seq); return new UploadOutcome(0, 0, false, null); }
+            if (item.Text("op") == "create") cache.ReplaceId(id, remote.Required("id"));
+            cache.Acknowledge(seq, remote.Required("id"), remote.Text("change_tag")); cache.Upsert(remote);
+            var savedRecords = (JsonArray)remote.Array("related_records").DeepClone();
+            if (remote["cloud_record"] is JsonObject savedRecord) savedRecords.Add(savedRecord.DeepClone());
+            if (savedRecords.Count > 0) cache.ApplyRecords(savedRecords);
+            if (remote["completed_occurrence"] is JsonObject occurrence) cache.Upsert(occurrence);
+            return new UploadOutcome(1, 0, false, null);
+        }
+        catch (CoreException ex) when (ex.Code == "CONFLICT")
+        {
+            var local = cache.Reminder(id) ?? new(); var remote = J.Parse(ex.Detail) ?? new JsonObject();
+            local["recurrence_edit"] = payload.ContainsKey("recurrence");
+            local["tags_edit"] = item.Text("op") is "tag" or "tags";
+            if (remote["recordName"] is not null)
+            {
+                var tagRecords = remote["tag_records"]?.DeepClone();
+                remote = ICloudClient.ToReminder(remote) ?? remote;
+                if (tagRecords is not null)
+                {
+                    remote["tag_records"] = tagRecords;
+                }
+            }
+            cache.Transaction(() =>
+            {
+                cache.Execute("INSERT INTO conflicts(reminder_id,local_json,remote_json,detected_at) VALUES(@p0,@p1,@p2,@p3)", id, local.ToJsonString(), remote.ToJsonString(), TimeUtil.Now);
+                cache.Execute("DELETE FROM outbox WHERE seq=@p0", seq);
+                if (remote["tag_records"] is JsonArray remoteTags && !cache.HasPendingTags(id))
+                    cache.ReplaceTagsInTransaction(id, remoteTags);
+                if (remote.Text("id") is not null && cache.Pending(10000).All(p => p.Text("reminder_id") != id)) { cache.Execute("UPDATE reminders SET dirty=0 WHERE id=@p0", id); cache.Upsert(remote); }
+                return true;
+            });
+            emit("conflict", J.Node(new { reminder_id = id }));
+            return new UploadOutcome(0, 1, false, null);
+        }
+        catch (CoreException ex)
+        {
+            cache.Execute("UPDATE outbox SET attempts=attempts+1,last_error=@p0 WHERE seq=@p1", ex.Message, seq); emit("push_failed", new JsonObject { ["reminder_id"] = id, ["error"] = ex.Body });
+            // A record rejection is local to this queued change. Preserve
+            // it and its dependent edits, and continue other reminders.
+            // Authentication and transport errors still abort/recover.
+            if (ex.Code is not ("OPERATION_REJECTED" or "BAD_REQUEST")) throw;
+            return new UploadOutcome(0, 0, true, ex);
+        }
     }
 }

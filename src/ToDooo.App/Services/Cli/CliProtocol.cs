@@ -206,6 +206,13 @@ public sealed class TodoDto
 
     public string Title { get; set; } = string.Empty;
 
+    /// <summary>所属提醒列表；本地仓储或未归类时为空。</summary>
+    public string? ListId { get; set; }
+
+    public string? ListTitle { get; set; }
+
+    public string? ListColor { get; set; }
+
     public string? Note { get; set; }
 
     public bool Done { get; set; }
@@ -235,6 +242,48 @@ public sealed class TodoListDto
 
     /// <summary>被 --limit 截掉的条数；0 表示都给了。</summary>
     public int Skipped { get; set; }
+}
+
+public sealed class ReminderListDto
+{
+    public string Id { get; set; } = string.Empty;
+
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>列表颜色的十六进制值，例如 #007AFF。</summary>
+    public string Color { get; set; } = string.Empty;
+
+    /// <summary>Apple 调色板里的稳定键，例如 blue / lightBlue。</summary>
+    public string? ColorKey { get; set; }
+
+    public string? ColorName { get; set; }
+
+    public int OpenCount { get; set; }
+
+    public int TotalCount { get; set; }
+
+    /// <summary>在列表里的显示顺序，从 0 开始。</summary>
+    public int Position { get; set; }
+
+    public bool IsDefault { get; set; }
+}
+
+public sealed class ReminderListCollectionDto
+{
+    public List<ReminderListDto> Lists { get; set; } = new();
+
+    /// <summary>不带 --list 时新待办默认落到哪个列表。</summary>
+    public string? DefaultList { get; set; }
+}
+
+public sealed class ReminderListDeleteDto
+{
+    public string Id { get; set; } = string.Empty;
+
+    public bool Deleted { get; set; }
+
+    /// <summary>删除列表时一并删掉的提醒条数（含已完成和子任务）。</summary>
+    public int RemovedReminderCount { get; set; }
 }
 
 public sealed class TodoResultDto

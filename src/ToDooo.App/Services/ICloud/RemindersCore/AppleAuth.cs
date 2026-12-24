@@ -28,6 +28,10 @@ internal sealed class AppleAuth : IDisposable
     private bool optionsLoaded;
     private bool browserSessionVerified;
     private string? notice;
+    // Concurrent requests update the rotating session headers and read them
+    // when building the next request. State is a JsonObject (a dictionary), so
+    // those accesses must be serialized even though HTTP is concurrent.
+    private readonly object stateGate = new();
     public AppleAuth(JsonObject? state = null, Func<HttpMessageHandler>? handlerFactory = null, ICloudRegion? region = null)
     {
         Region = region ?? ICloudRegion.Worldwide;
@@ -47,8 +51,31 @@ internal sealed class AppleAuth : IDisposable
         this.handlerFactory = handlerFactory ?? (() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = true, CookieContainer = cookies, ConnectTimeout = TimeSpan.FromSeconds(15), AutomaticDecompression = DecompressionMethods.All });
         Http = CreateHttp();
     }
-    internal void SaveCookies() => State["cookies"] = new JsonArray(cookies.GetAllCookies().Cast<Cookie>().Where(c => !c.Expired && Region.IsAppleHost(c.Domain.TrimStart('.')))
-        .Select(c => J.Node(new { name = c.Name, value = c.Value, domain = c.Domain, path = c.Path, http_only = c.HttpOnly, expires = c.Expires == DateTime.MinValue ? 0 : new DateTimeOffset(c.Expires.ToUniversalTime()).ToUnixTimeSeconds() })).ToArray());
+    internal void SaveCookies()
+    {
+        lock (stateGate)
+        {
+            State["cookies"] = new JsonArray(cookies.GetAllCookies().Cast<Cookie>().Where(c => !c.Expired && Region.IsAppleHost(c.Domain.TrimStart('.')))
+                .Select(c => J.Node(new { name = c.Name, value = c.Value, domain = c.Domain, path = c.Path, http_only = c.HttpOnly, expires = c.Expires == DateTime.MinValue ? 0 : new DateTimeOffset(c.Expires.ToUniversalTime()).ToUnixTimeSeconds() })).ToArray());
+        }
+    }
+    internal string SerializeState()
+    {
+        lock (stateGate)
+        {
+            return State.ToJsonString();
+        }
+    }
+    internal bool TrustedSession
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return State.Flag("trusted_session");
+            }
+        }
+    }
     private HttpClient CreateHttp()
     {
         var c = new HttpClient(handlerFactory()) { Timeout = TimeSpan.FromSeconds(60) };
@@ -57,9 +84,27 @@ internal sealed class AppleAuth : IDisposable
             c.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         return c;
     }
-    public bool RequiresTwoFactor => State.Number("hsa_version") >= 2 && (State.Flag("challenge_required") || !State.Flag("trusted_session") && !browserSessionVerified);
+    public bool RequiresTwoFactor
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return State.Number("hsa_version") >= 2 && (State.Flag("challenge_required") || !State.Flag("trusted_session") && !browserSessionVerified);
+            }
+        }
+    }
     public JsonNode TwoFactorStatus => J.Node(new { method = route.Method, number = phones.FirstOrDefault(p => p.Number("id") == route.Id).Text("numberWithDialCode") ?? phones.FirstOrDefault(p => p.Number("id") == route.Id).Text("obfuscatedNumber"), notice, can_sms = phones.Count > 0, sent = sent.Count > 0 });
-    internal string Query => string.Join("&", new Dictionary<string, string?> { ["clientBuildNumber"] = "2534Project66", ["clientMasteringNumber"] = "2534B22", ["ckjsBuildVersion"] = "17DProjectDev77", ["clientId"] = State.Text("client_id"), ["dsid"] = State.Text("dsid") }.Where(p => p.Value is not null).Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value!)));
+    internal string Query
+    {
+        get
+        {
+            lock (stateGate)
+            {
+                return string.Join("&", new Dictionary<string, string?> { ["clientBuildNumber"] = "2534Project66", ["clientMasteringNumber"] = "2534B22", ["ckjsBuildVersion"] = "17DProjectDev77", ["clientId"] = State.Text("client_id"), ["dsid"] = State.Text("dsid") }.Where(p => p.Value is not null).Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value!)));
+            }
+        }
+    }
     internal HttpRequestMessage Request(HttpMethod method, string url, JsonNode? body, bool auth, string accept = "application/json, text/javascript")
     {
         var uri = new Uri(url); if (!Region.IsAppleUri(uri)) throw new CoreException("ERROR", "An insecure iCloud URL was rejected").WithPresentation("ErrorInsecureICloudUrl");
@@ -67,13 +112,23 @@ internal sealed class AppleAuth : IDisposable
         if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         void Add(string name, string? value) { if (value is not null) request.Headers.Add(name, value); }
         Add("Origin", Region.Origin); Add("Referer", auth ? "https://idmsa.apple.com" : Region.Origin + "/"); Add("Accept", accept);
+        string? clientId, authAttributes, sessionToken, accountCountry, sessionId, scnt;
+        lock (stateGate)
+        {
+            clientId = State.Text("client_id");
+            authAttributes = State.Text("auth_attributes");
+            sessionToken = State.Text("session_token");
+            accountCountry = State.Text("account_country");
+            sessionId = State.Text("session_id");
+            scnt = State.Text("scnt");
+        }
         if (auth)
         {
             foreach (var p in new Dictionary<string, string> { ["x-apple-oauth-client-id"] = Widget, ["x-apple-oauth-client-type"] = "firstPartyAuth", ["x-apple-oauth-redirect-uri"] = Region.Origin, ["x-apple-oauth-require-grant-code"] = "true", ["x-apple-oauth-response-mode"] = "web_message", ["x-apple-oauth-response-type"] = "code", ["x-apple-widget-key"] = Widget, ["x-apple-fd-client-info"] = J.Node(new { U = UserAgent, L = "en-US", Z = "GMT+00:00", V = "1.1", F = "" }).ToJsonString() }) Add(p.Key, p.Value);
-            Add("x-apple-oauth-state", State.Text("client_id")); Add("x-apple-frame-id", State.Text("client_id")); Add("x-apple-auth-attributes", State.Text("auth_attributes"));
+            Add("x-apple-oauth-state", clientId); Add("x-apple-frame-id", clientId); Add("x-apple-auth-attributes", authAttributes);
         }
-        else { Add("x-apple-webauth-token", State.Text("session_token")); Add("x-apple-id-account-country", State.Text("account_country")); }
-        Add("x-apple-id-session-id", State.Text("session_id")); Add("scnt", State.Text("scnt")); return request;
+        else { Add("x-apple-webauth-token", sessionToken); Add("x-apple-id-account-country", accountCountry); }
+        Add("x-apple-id-session-id", sessionId); Add("scnt", scnt); return request;
     }
     internal readonly record struct Response(
         int Status, string Text, bool Token, bool HasRetryAfter,
@@ -88,7 +143,12 @@ internal sealed class AppleAuth : IDisposable
                 using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
                 var issuedToken = false;
                 foreach (var (header, key) in new[] { ("x-apple-id-session-id", "session_id"), ("x-apple-session-token", "session_token"), ("scnt", "scnt"), ("x-apple-auth-attributes", "auth_attributes"), ("x-apple-id-account-country", "account_country"), ("x-apple-twosv-trust-token", "trust_token") })
-                    if (response.Headers.TryGetValues(header, out var values)) { var v = values.FirstOrDefault(); if (v is not null) State[key] = v; if (key == "session_token" && !string.IsNullOrWhiteSpace(v)) issuedToken = true; }
+                    if (response.Headers.TryGetValues(header, out var values))
+                    {
+                        var v = values.FirstOrDefault();
+                        if (v is not null) lock (stateGate) { State[key] = v; }
+                        if (key == "session_token" && !string.IsNullOrWhiteSpace(v)) issuedToken = true;
+                    }
                 if (response.Content.Headers.ContentLength > maxBytes) throw new CoreException("NETWORK", "iCloud returned an unexpectedly large response").WithPresentation("ErrorICloudResponseTooLarge");
                 using var stream = await response.Content.ReadAsStreamAsync(token); using var output = new MemoryStream(); var buffer = new byte[8192];
                 while (true) { var count = await stream.ReadAsync(buffer, token); if (count == 0) break; if (output.Length + count > maxBytes) throw new CoreException("NETWORK", "iCloud returned an unexpectedly large response").WithPresentation("ErrorICloudResponseTooLarge"); output.Write(buffer, 0, count); }

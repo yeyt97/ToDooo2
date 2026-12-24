@@ -399,63 +399,95 @@ public sealed class CalendarSyncService
     /// <summary>把离线期间积压的增删补发到云端；成功一条清一条，失败就留着下次再试。</summary>
     private async Task FlushPendingAsync(ICalendarClient client, CancellationToken token)
     {
-        foreach (var pending in _repository.GetPending())
+        var pendingItems = _repository.GetPending();
+        if (pendingItems.Count == 0)
         {
+            return;
+        }
+
+        // 不同资源互不依赖，固定小并发补发；同一资源的本地写入顺序由
+        // calendar_pending 的单条记录保证。失败后不再派发新条目。
+        using var gate = new SemaphoreSlim(4, 4);
+        var failed = 0;
+        var tasks = pendingItems.Select(async pending =>
+        {
+            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (string.Equals(pending.Kind, "create", StringComparison.Ordinal))
+                if (Volatile.Read(ref failed) != 0)
                 {
-                    var resourceName = pending.ResourceHref.TrimEnd('/').Split('/').Last();
-                    try
-                    {
-                        var createdHref = await client.CreateEventAsync(
-                                pending.CalendarHref, resourceName, pending.Payload, token)
-                            .ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(createdHref) &&
-                            !string.Equals(createdHref, pending.ResourceHref, StringComparison.Ordinal))
-                        {
-                            var start = IcsCalendar.ParseEvents(pending.Payload).FirstOrDefault()?.Start
-                                        ?? DateTime.Today;
-                            RepointLocalResource(pending.CalendarHref, pending.ResourceHref, createdHref,
-                                pending.Payload, start.Date.AddMonths(-1), start.Date.AddMonths(2));
-                        }
-                    }
-                    catch (CalDavException exception) when (exception.StatusCode == 412 ||
-                        exception.StatusCode == 409)
-                    {
-                        // 上一次其实已经建成功了（或手机端先建了同名资源）：改走覆盖写入，
-                        // 否则 If-None-Match 会一直 412，这条永远卡在队里。
-                        await client.UpdateEventAsync(pending.ResourceHref, pending.Payload, null, token)
-                            .ConfigureAwait(false);
-                    }
-                }
-                else if (string.Equals(pending.Kind, "update", StringComparison.Ordinal))
-                {
-                    // 补发时不再校验 etag：本地修改本来就是要覆盖云端，若带旧 etag 会永久 412。
-                    await client.UpdateEventAsync(pending.ResourceHref, pending.Payload, null, token)
-                        .ConfigureAwait(false);
-                }
-                else if (string.Equals(pending.Kind, "delete", StringComparison.Ordinal))
-                {
-                    var pendingStart = IcsCalendar.ParseEvents(pending.Payload).FirstOrDefault()?.Start;
-                    await client.DeleteEventAsync(pending.ResourceHref,
-                            string.IsNullOrEmpty(pending.ETag) ? null : pending.ETag,
-                            pendingStart, token)
-                        .ConfigureAwait(false);
+                    return;
                 }
 
-                _repository.RemovePending(pending.ResourceHref, pending.Payload);
-                LastPushError = null;
+                await PushPendingItemAsync(client, pending, token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
+                Interlocked.Exchange(ref failed, 1);
                 // 保留这一条，把原因留给界面提示：不然用户只看到橙点一直在，不知道卡在哪。
                 LastPushError = exception is CalDavException dav
                     ? $"待同步的改动推送失败：{dav.Message}"
                     : $"待同步的改动推送失败：{exception.Message}";
-                break;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToArray();
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        if (Volatile.Read(ref failed) == 0)
+        {
+            LastPushError = null;
+        }
+    }
+
+    private async Task PushPendingItemAsync(ICalendarClient client,
+        (string ResourceHref, string Kind, string CalendarHref, string ETag, string Payload) pending,
+        CancellationToken token)
+    {
+        if (string.Equals(pending.Kind, "create", StringComparison.Ordinal))
+        {
+            var resourceName = pending.ResourceHref.TrimEnd('/').Split('/').Last();
+            try
+            {
+                var createdHref = await client.CreateEventAsync(
+                        pending.CalendarHref, resourceName, pending.Payload, token)
+                    .ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(createdHref) &&
+                    !string.Equals(createdHref, pending.ResourceHref, StringComparison.Ordinal))
+                {
+                    var start = IcsCalendar.ParseEvents(pending.Payload).FirstOrDefault()?.Start
+                                ?? DateTime.Today;
+                    RepointLocalResource(pending.CalendarHref, pending.ResourceHref, createdHref,
+                        pending.Payload, start.Date.AddMonths(-1), start.Date.AddMonths(2));
+                }
+            }
+            catch (CalDavException exception) when (exception.StatusCode == 412 ||
+                exception.StatusCode == 409)
+            {
+                // 上一次其实已经建成功了（或手机端先建了同名资源）：改走覆盖写入，
+                // 否则 If-None-Match 会一直 412，这条永远卡在队里。
+                await client.UpdateEventAsync(pending.ResourceHref, pending.Payload, null, token)
+                    .ConfigureAwait(false);
             }
         }
+        else if (string.Equals(pending.Kind, "update", StringComparison.Ordinal))
+        {
+            // 补发时不再校验 etag：本地修改本来就是要覆盖云端，若带旧 etag 会永久 412。
+            await client.UpdateEventAsync(pending.ResourceHref, pending.Payload, null, token)
+                .ConfigureAwait(false);
+        }
+        else if (string.Equals(pending.Kind, "delete", StringComparison.Ordinal))
+        {
+            var pendingStart = IcsCalendar.ParseEvents(pending.Payload).FirstOrDefault()?.Start;
+            await client.DeleteEventAsync(pending.ResourceHref,
+                    string.IsNullOrEmpty(pending.ETag) ? null : pending.ETag,
+                    pendingStart, token)
+                .ConfigureAwait(false);
+        }
+
+        _repository.RemovePending(pending.ResourceHref, pending.Payload);
     }
 
     /// <summary>最近一次补传失败的原因；成功推送后会清空。</summary>

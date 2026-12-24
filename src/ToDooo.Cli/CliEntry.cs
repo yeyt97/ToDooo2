@@ -120,22 +120,25 @@ internal static class CliEntry
                 continue;
             }
 
+            var name = body.ToLowerInvariant();
+
             // --name=value
             var separator = body.IndexOf('=');
             if (separator > 0)
             {
-                flags[body[..separator]] = JsonSerializer.SerializeToElement(body[(separator + 1)..], CliProtocol.Json);
+                flags[body[..separator].ToLowerInvariant()] =
+                    JsonSerializer.SerializeToElement(body[(separator + 1)..], CliProtocol.Json);
                 continue;
             }
 
             // --name value / --name（布尔开关）
             if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
-                flags[body] = JsonSerializer.SerializeToElement(args[++i], CliProtocol.Json);
+                flags[name] = JsonSerializer.SerializeToElement(args[++i], CliProtocol.Json);
                 continue;
             }
 
-            flags[body] = JsonSerializer.SerializeToElement(true, CliProtocol.Json);
+            flags[name] = JsonSerializer.SerializeToElement(true, CliProtocol.Json);
         }
 
         if (positional.Count == 0)
@@ -167,6 +170,7 @@ internal static class CliEntry
                 // 新建：第一个位置参数就是标题（也可以写 --title）
                 case "todo.add":
                 case "cal.add":
+                case "lists.add":
                     PutFlag(flags, "title", first);
                     break;
 
@@ -214,6 +218,21 @@ internal static class CliEntry
                 case "cal.delete":
                     PutFlag(flags, "uid", first);
                     break;
+
+                // 提醒列表：先按 ID 或名称定位列表
+                case "lists.update":
+                case "lists.rename":
+                case "lists.color":
+                case "lists.delete":
+                    PutFlag(flags, "id", first);
+                    break;
+            }
+
+            if ((command == "lists.rename" || command == "lists.color") &&
+                positional.Count > argStart + 1 &&
+                positional[argStart + 1].Length > 0)
+            {
+                PutFlag(flags, command == "lists.rename" ? "title" : "color", positional[argStart + 1]);
             }
         }
 
@@ -364,6 +383,32 @@ internal static class CliEntry
 
                 break;
 
+            case "lists":
+            case "lists.list":
+            case "lists.add":
+            case "lists.update":
+            case "lists.rename":
+            case "lists.color":
+                var reminderLists = data.Deserialize<ReminderListCollectionDto>(CliProtocol.Json)
+                    ?? new ReminderListCollectionDto();
+                if (json) { WriteJson(reminderLists); } else { WriteReminderLists(reminderLists); }
+                break;
+
+            case "lists.delete":
+                var listDeleted = data.Deserialize<ReminderListDeleteDto>(CliProtocol.Json)
+                    ?? new ReminderListDeleteDto();
+                if (json)
+                {
+                    WriteJson(listDeleted);
+                }
+                else
+                {
+                    Console.Out.WriteLine(
+                        $"已删除提醒列表 {listDeleted.Id}（同时删除 {listDeleted.RemovedReminderCount} 条提醒事项）");
+                }
+
+                break;
+
             default:
                 if (json) { WriteJson(data); } else { Console.Out.WriteLine(data.ToString()); }
                 break;
@@ -403,6 +448,11 @@ internal static class CliEntry
         foreach (var todo in list.Todos)
         {
             var parts = new List<string> { $"#{todo.Id}", Mark(todo.Done), todo.Title };
+            if (!string.IsNullOrWhiteSpace(todo.ListTitle))
+            {
+                parts.Add($"[{todo.ListTitle}]");
+            }
+
             if (todo.Due is not null)
             {
                 parts.Add(PrettyTime(todo.Due));
@@ -430,6 +480,11 @@ internal static class CliEntry
     private static void WriteTodo(TodoDto todo)
     {
         Console.Out.WriteLine($"#{todo.Id}  {Mark(todo.Done)}  {todo.Title}");
+        if (!string.IsNullOrWhiteSpace(todo.ListTitle))
+        {
+            Console.Out.WriteLine($"    列表  {todo.ListTitle}");
+        }
+
         if (todo.Due is not null)
         {
             Console.Out.WriteLine($"    截止  {PrettyTime(todo.Due)}");
@@ -465,6 +520,39 @@ internal static class CliEntry
             {
                 Console.Out.WriteLine($"       备注  {subtask.Note}");
             }
+        }
+    }
+
+    private static void WriteReminderLists(ReminderListCollectionDto collection)
+    {
+        if (collection.Lists.Count == 0)
+        {
+            Console.Out.WriteLine("还没有 iCloud 提醒列表。用 td lists add <名称> 创建。");
+            return;
+        }
+
+        foreach (var list in collection.Lists)
+        {
+            var marks = new List<string>();
+            if (list.IsDefault)
+            {
+                marks.Add("默认");
+            }
+
+            var color = string.IsNullOrWhiteSpace(list.ColorName)
+                ? (string.IsNullOrWhiteSpace(list.ColorKey) ? list.Color : list.ColorKey)
+                : list.ColorName;
+            var detail = new List<string>();
+            if (!string.IsNullOrWhiteSpace(color))
+            {
+                detail.Add(!string.IsNullOrWhiteSpace(list.Color) && !string.Equals(list.Color, color, StringComparison.OrdinalIgnoreCase)
+                    ? $"{color} {list.Color}"
+                    : color);
+            }
+
+            detail.Add($"未完成 {list.OpenCount} / 共 {list.TotalCount}");
+            var suffix = marks.Count > 0 ? $"  [{string.Join(" / ", marks)}]" : string.Empty;
+            Console.Out.WriteLine($"{list.Title}{suffix}  {string.Join("  ", detail)}  {list.Id}");
         }
     }
 
@@ -621,6 +709,13 @@ internal static class CliEntry
               td todo subtask rename <id> <序号> <标题>   改子任务标题
               td todo subtask delete <id> <序号> --force  删子任务
 
+              td lists                                    列 iCloud 提醒列表
+              td lists add <名称> [--color blue]          新建列表
+              td lists update <id|名称> [选项]            改列表名称和/或颜色
+              td lists rename <id|名称> <新名称>          重命名列表
+              td lists color <id|名称> <颜色>             修改列表颜色
+              td lists delete <id|名称> --force           删除列表及其中所有提醒
+
               td cal calendars                            列日历集合，并标出写日程默认落到哪个
               td cal list [--from 今天] [--to +30天]      列日程（读同步缓存，不联网）
               td cal add <标题> --start "明天 15:00"      写日程，返回 UID
@@ -633,12 +728,19 @@ internal static class CliEntry
               --due <时间>        截止时间：2026-12-12 09:00 / 明天 9:00 / 周五 / 3天后
               --important         标记重要
               --tag <名字|下标>   标签
+              --list <名字|ID>    指定 iCloud 提醒列表（todo add / list / update）
               --repeat <周期>     none / daily / weekly / monthly
               --clear-due         清掉截止时间（配合 todo update）
               --dedupe-key <键>   幂等键：同一个键只会落一条待办，重试安全
               --filter <范围>     all / open / done / overdue / today
               --search <关键词>   标题和备注里搜
               --limit <条数>      默认 200
+
+            提醒列表选项
+              --title <名称>      列表名称（lists update / rename）
+              --color <颜色>      red / orange / yellow / green / lightBlue / blue / indigo /
+                                  pink / purple / brown / gray / rose，也收中文名或 #RRGGBB
+              --force             删除列表必须显式确认
 
             日程选项
               --start / --end     开始与结束时间；不给 --end 就按 1 小时

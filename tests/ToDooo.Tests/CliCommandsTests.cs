@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ToDooo.Cli;
+using ToDooo.Models;
 using ToDooo.Services;
 using ToDooo.Services.Cli;
 using ToDooo.ViewModels;
@@ -284,6 +285,197 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains(schema.Commands, command => command.Cmd == "cal.add");
     }
 
+    [Fact]
+    public async Task Lists_AreReturnedAndCanBeManaged()
+    {
+        var gateway = new FakeReminderListGateway();
+        var changed = 0;
+        string? deleted = null;
+        var cli = new CliCommands(
+            _viewModel,
+            index => $"标签{index}",
+            calendarSync: null,
+            appVersion: "0.0.0-test",
+            reminderLists: gateway,
+            reminderListsChanged: () => changed++,
+            reminderListDeleted: id => deleted = id);
+
+        var listed = Assert.IsType<ReminderListCollectionDto>(
+            await cli.HandleAsync(Request("lists"), CancellationToken.None));
+        Assert.Equal(2, listed.Lists.Count);
+        Assert.Equal("List/1", listed.DefaultList);
+        Assert.True(listed.Lists[0].IsDefault);
+
+        var created = Assert.IsType<ReminderListCollectionDto>(
+            await cli.HandleAsync(Request("lists.add", new Dictionary<string, object?>
+            {
+                ["title"] = "学习",
+                ["color"] = "green",
+            }), CancellationToken.None));
+        Assert.Contains(created.Lists, list => list.Title == "学习");
+        Assert.True(changed > 0);
+
+        var updated = Assert.IsType<ReminderListCollectionDto>(
+            await cli.HandleAsync(Request("lists.update", new Dictionary<string, object?>
+            {
+                ["id"] = "工作",
+                ["title"] = "工作2",
+                ["color"] = "red",
+            }), CancellationToken.None));
+        Assert.Contains(updated.Lists, list => list.Title == "工作2" && list.ColorKey == "red");
+
+        var confirm = await Assert.ThrowsAsync<CliException>(() =>
+            cli.HandleAsync(Request("lists.delete", new Dictionary<string, object?>
+            {
+                ["id"] = "List/1",
+            }), CancellationToken.None));
+        Assert.Equal(CliErrorCodes.Confirm, confirm.Code);
+        Assert.Null(deleted);
+
+        var deletedResult = Assert.IsType<ReminderListDeleteDto>(
+            await cli.HandleAsync(Request("lists.delete", new Dictionary<string, object?>
+            {
+                ["id"] = "List/1",
+                ["force"] = true,
+            }), CancellationToken.None));
+        Assert.True(deletedResult.Deleted);
+        Assert.Equal("List/1", deleted);
+        Assert.DoesNotContain(gateway.Lists, list => list.Id == "List/1");
+    }
+
+    [Fact]
+    public async Task AddTodo_WithListWritesTheListAndListFilterUsesIt()
+    {
+        var gateway = new FakeReminderListGateway();
+        var cli = new CliCommands(
+            _viewModel,
+            index => $"标签{index}",
+            calendarSync: null,
+            appVersion: "0.0.0-test",
+            reminderLists: gateway);
+
+        var added = Assert.IsType<TodoResultDto>(await cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+        {
+            ["title"] = "写周报",
+            ["list"] = "生活",
+        }), CancellationToken.None)).Todo;
+        Assert.Equal("List/2", added.ListId);
+        Assert.Equal("生活", added.ListTitle);
+        Assert.Equal("List/2", _viewModel.AllItems.Single().CloudListId);
+
+        await cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+        {
+            ["title"] = "没有列表的",
+        }), CancellationToken.None);
+
+        var filtered = Assert.IsType<TodoListDto>(await cli.HandleAsync(Request("todo.list", new Dictionary<string, object?>
+        {
+            ["list"] = "生活",
+        }), CancellationToken.None));
+        var only = Assert.Single(filtered.Todos);
+        Assert.Equal("写周报", only.Title);
+    }
+
+    [Fact]
+    public async Task AddTodo_WithUnknownOrAmbiguousListFailsClearly()
+    {
+        var gateway = new FakeReminderListGateway();
+        gateway.Lists.Add(new ReminderListDto
+        {
+            Id = "List/3",
+            Title = "工作",
+        });
+        var cli = new CliCommands(
+            _viewModel,
+            index => $"标签{index}",
+            calendarSync: null,
+            appVersion: "0.0.0-test",
+            reminderLists: gateway);
+
+        var ambiguous = await Assert.ThrowsAsync<CliException>(() =>
+            cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+            {
+                ["title"] = "x",
+                ["list"] = "工作",
+            }), CancellationToken.None));
+        Assert.Equal(CliErrorCodes.InvalidInput, ambiguous.Code);
+
+        var missing = await Assert.ThrowsAsync<CliException>(() =>
+            cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+            {
+                ["title"] = "x",
+                ["list"] = "不存在",
+            }), CancellationToken.None));
+        Assert.Equal(CliErrorCodes.NotFound, missing.Code);
+    }
+
+    [Fact]
+    public async Task AddTodo_WithListWithoutGatewaySaysUnsupported()
+    {
+        var exception = await Assert.ThrowsAsync<CliException>(() =>
+            _cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+            {
+                ["title"] = "x",
+                ["list"] = "工作",
+            }), CancellationToken.None));
+        Assert.Equal(CliErrorCodes.Unsupported, exception.Code);
+    }
+
+    [Fact]
+    public async Task UpdateTodo_WithListMovesTheTodoToTheOtherList()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"todooo-cli-move-{Guid.NewGuid():N}.db");
+        var repository = new MovableTodoRepository(dbPath);
+        repository.Initialize();
+        try
+        {
+            var viewModel = new MainViewModel(repository);
+            viewModel.Load();
+            var gateway = new FakeReminderListGateway();
+            var cli = new CliCommands(
+                viewModel,
+                index => $"标签{index}",
+                calendarSync: null,
+                appVersion: "0.0.0-test",
+                reminderLists: gateway);
+
+            var added = Assert.IsType<TodoResultDto>(
+                await cli.HandleAsync(Request("todo.add", new Dictionary<string, object?>
+                {
+                    ["title"] = "搬家",
+                }), CancellationToken.None)).Todo;
+
+            var moved = Assert.IsType<TodoResultDto>(
+                await cli.HandleAsync(Request("todo.update", new Dictionary<string, object?>
+                {
+                    ["id"] = added.Id,
+                    ["list"] = "生活",
+                }), CancellationToken.None)).Todo;
+            Assert.Equal("List/2", moved.ListId);
+            Assert.Equal("生活", moved.ListTitle);
+            Assert.Equal("List/2", viewModel.AllItems.Single().CloudListId);
+            Assert.Equal("List/2", repository.LastMovedListId);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var file in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
+            {
+                try
+                {
+                    if (File.Exists(file))
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch
+                {
+                    // 测试清理失败不影响结果
+                }
+            }
+        }
+    }
+
     private TodoDto Add(string title, params (string Key, object? Value)[] extra)
     {
         var args = new Dictionary<string, object?> { ["title"] = title };
@@ -309,5 +501,105 @@ public sealed class CliCommandsTests : IDisposable
         }
 
         return new CliRequest { Cmd = cmd, Args = values };
+    }
+
+    private sealed class MovableTodoRepository(string databasePath) : TodoRepository(databasePath)
+    {
+        public string? LastMovedListId { get; private set; }
+
+        public override Task<bool> MoveToListAsync(
+            TodoItem item,
+            string targetListId,
+            CancellationToken token = default)
+        {
+            LastMovedListId = targetListId;
+            return Task.FromResult(true);
+        }
+
+        public override bool MoveToList(TodoItem item, string targetListId)
+        {
+            LastMovedListId = targetListId;
+            return true;
+        }
+    }
+
+    private sealed class FakeReminderListGateway : IReminderListGateway
+    {
+        public List<ReminderListDto> Lists { get; } = new()
+        {
+            new ReminderListDto
+            {
+                Id = "List/1",
+                Title = "工作",
+                Color = "#FF3B30",
+                ColorKey = "red",
+                ColorName = "红色",
+                OpenCount = 2,
+                TotalCount = 5,
+                Position = 0,
+                IsDefault = true,
+            },
+            new ReminderListDto
+            {
+                Id = "List/2",
+                Title = "生活",
+                Color = "#34C759",
+                ColorKey = "green",
+                ColorName = "绿色",
+                OpenCount = 1,
+                TotalCount = 3,
+                Position = 1,
+            },
+        };
+
+        public Task<ReminderListCollectionDto> GetListsAsync(CancellationToken token = default) =>
+            Task.FromResult(Snapshot());
+
+        public Task<ReminderListCollectionDto> CreateListAsync(
+            string title,
+            string? color,
+            CancellationToken token = default)
+        {
+            Lists.Add(new ReminderListDto
+            {
+                Id = "List/" + (Lists.Count + 1),
+                Title = title,
+                ColorKey = string.IsNullOrWhiteSpace(color) ? "blue" : color,
+                Position = Lists.Count,
+            });
+            return Task.FromResult(Snapshot());
+        }
+
+        public Task<ReminderListCollectionDto> UpdateListAsync(
+            string id,
+            string? title,
+            string? color,
+            CancellationToken token = default)
+        {
+            var list = Assert.Single(Lists, item => item.Id == id);
+            if (title is not null)
+            {
+                list.Title = title;
+            }
+
+            if (color is not null)
+            {
+                list.ColorKey = color;
+            }
+
+            return Task.FromResult(Snapshot());
+        }
+
+        public Task<ReminderListCollectionDto> DeleteListAsync(string id, CancellationToken token = default)
+        {
+            Lists.RemoveAll(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+            return Task.FromResult(Snapshot());
+        }
+
+        private ReminderListCollectionDto Snapshot() => new()
+        {
+            Lists = Lists.ToList(),
+            DefaultList = Lists.FirstOrDefault()?.Id,
+        };
     }
 }
