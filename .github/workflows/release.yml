@@ -22,10 +22,20 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}".TrimStart("v")
-          $text = Get-Content "src/ToDooo.App/ToDooo.csproj" -Raw
-          if ($text -notmatch "<Version>([^<]+)</Version>") { throw "Version not found in csproj" }
-          if ($Matches[1] -ne $tag) {
-            throw "csproj Version '$($Matches[1])' does not match tag '$tag'. Run scripts/release.ps1 first."
+          foreach ($project in @(
+            "src/ToDooo.App/ToDooo.csproj",
+            "src/ToDooo.Cli/ToDooo.Cli.csproj"
+          )) {
+            $text = Get-Content $project -Raw
+            if ($text -notmatch "<Version>([^<]+)</Version>") { throw "Version not found in $project" }
+            if ($Matches[1] -ne $tag) {
+              throw "$project Version '$($Matches[1])' does not match tag '$tag'. Run scripts/release.ps1 first."
+            }
+          }
+          $skill = Get-Content "skills/todooo/SKILL.md" -Raw
+          if ($skill -notmatch "(?m)^version:\s*([^\r\n]+)") { throw "Version not found in Skill" }
+          if ($Matches[1].Trim() -ne $tag) {
+            throw "Skill Version '$($Matches[1].Trim())' does not match tag '$tag'. Run scripts/release.ps1 first."
           }
           "version=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         id: meta

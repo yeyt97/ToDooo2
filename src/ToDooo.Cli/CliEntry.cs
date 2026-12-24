@@ -58,7 +58,7 @@ internal static class CliEntry
                     }
                     else
                     {
-                        Console.Out.WriteLine("ToDooo 没有在运行。");
+                        Console.Out.WriteLine("ToDooo2 没有在运行。");
                     }
 
                     return 0;
@@ -68,7 +68,7 @@ internal static class CliEntry
                 WriteError(new CliError
                 {
                     Code = CliErrorCodes.AppUnavailable,
-                    Message = "ToDooo 没有在运行（指定了 --no-start，所以没有自动拉起）。",
+                    Message = "ToDooo2 没有在运行（指定了 --no-start，所以没有自动拉起）。",
                 }, json);
                 return ExitCodeFor(CliErrorCodes.AppUnavailable);
             }
@@ -376,11 +376,11 @@ internal static class CliEntry
     {
         if (!status.Running)
         {
-            Console.Out.WriteLine("ToDooo 没有在运行。");
+            Console.Out.WriteLine("ToDooo2 没有在运行。");
             return;
         }
 
-        Console.Out.WriteLine($"ToDooo {status.Version}（协议 {status.Protocol}）");
+        Console.Out.WriteLine($"ToDooo2 {status.Version}（协议 {status.Protocol}）");
         Console.Out.WriteLine($"待办  {status.TodoTotal} 条：未完成 {status.TodoOpen}，已完成 {status.TodoDone}，逾期 {status.TodoOverdue}");
         Console.Out.WriteLine(status.CalendarConnected
             ? $"日历  已连接，待同步 {status.PendingCalendarChanges} 项，上次同步 {PrettyTime(status.LastSyncedAt)}"
@@ -602,7 +602,7 @@ internal static class CliEntry
     private static void WriteHelp()
     {
         Console.Out.WriteLine("""
-            td —— ToDooo 的命令行入口，给人和 agent 用同一套接口。
+            td —— ToDooo2 的命令行入口，给人和 agent 用同一套接口。
 
             用法
               td status                                   看 app 在不在、待办数量、日历同步状态
@@ -659,7 +659,7 @@ internal static class CliEntry
               6 只存到本地还没推到云端   7 需要处理 iCloud 凭据   8 版本不匹配
 
             说明
-              td 不直接读写数据库，而是通过命名管道交给运行中的 ToDooo 执行，
+              td 不直接读写数据库，而是通过命名管道交给运行中的 ToDooo2 执行，
               所以写完界面立刻可见、提醒照常生效。app 没在跑时会用 /bg 静默拉起。
             """);
     }

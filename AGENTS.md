@@ -26,7 +26,7 @@
 ```powershell
 pwsh -NoProfile -File scripts/release.ps1 -Version 1.12.0
 ```
-它会：改 `ToDooo.csproj` + `app.manifest` 版本 → 生成 `RELEASE_NOTES.md` → `dotnet test` → 发布 x64 与 ARM64 主程序 → 分别发布 `cli/td.exe` → 打两个 ZIP + SHA256 → 编译 x64 与 ARM64 安装包。
+它会：改 `ToDooo.csproj`、`ToDooo.Cli.csproj`、`app.manifest` 和 Skill 版本 → 生成 `RELEASE_NOTES.md` → `dotnet test` → 发布 x64 与 ARM64 主程序 → 分别发布并校验 `cli/td.exe` → 打两个 ZIP + SHA256 → 编译 x64 与 ARM64 安装包。
 - 别加 `-SkipTests`。
 - 本机没装 Inno Setup 时 `[7/7]` 会跳过，正常，CI 上会出安装包。
 

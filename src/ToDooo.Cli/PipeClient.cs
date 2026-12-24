@@ -50,7 +50,7 @@ internal static class PipeClient
         }
 
         throw new CliException(CliErrorCodes.AppUnavailable,
-            "ToDooo 没能在 20 秒内起来。手动打开一次看看，或者翻 %LocalAppData%\\ToDooo\\error.log。");
+            "ToDooo2 没能在 20 秒内起来。手动打开一次看看，或者翻 %LocalAppData%\\ToDooo\\error.log。");
     }
 
     /// <summary>连一次、发一行、读一行。没人在听就返回 null（不是错误）。</summary>
@@ -94,16 +94,16 @@ internal static class PipeClient
             catch (TimeoutException)
             {
                 // 连上了但 app 不回话：这里绝不能重发，否则同一条待办会写进去两次。
-                throw new CliException(CliErrorCodes.Timeout, "ToDooo 收到请求后没有回话，可能正卡在别的操作上。");
+                throw new CliException(CliErrorCodes.Timeout, "ToDooo2 收到请求后没有回话，可能正卡在别的操作上。");
             }
 
             if (string.IsNullOrWhiteSpace(reply))
             {
-                throw new CliException(CliErrorCodes.Internal, "ToDooo 没有回话。");
+                throw new CliException(CliErrorCodes.Internal, "ToDooo2 没有回话。");
             }
 
             return JsonSerializer.Deserialize<CliResponse>(reply, CliProtocol.Json)
-                ?? throw new CliException(CliErrorCodes.Internal, "ToDooo 的回复看不懂。");
+                ?? throw new CliException(CliErrorCodes.Internal, "ToDooo2 的回复看不懂。");
         }
     }
 
@@ -126,7 +126,7 @@ internal static class PipeClient
         }
         catch (Exception exception)
         {
-            throw new CliException(CliErrorCodes.AppUnavailable, $"启动 ToDooo 失败：{exception.Message}");
+            throw new CliException(CliErrorCodes.AppUnavailable, $"启动 ToDooo2 失败：{exception.Message}");
         }
     }
 

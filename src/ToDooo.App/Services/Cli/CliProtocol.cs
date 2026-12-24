@@ -347,7 +347,7 @@ public sealed class SchemaDto
 {
     public string Tool { get; set; } = "td";
 
-    public string App { get; set; } = "ToDooo";
+    public string App { get; set; } = "ToDooo2";
 
     public string Version { get; set; } = string.Empty;
 

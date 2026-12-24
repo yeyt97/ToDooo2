@@ -279,6 +279,7 @@ public sealed class CliCommandsTests : IDisposable
         var schema = Assert.IsType<SchemaDto>(Run(Request("schema")));
 
         Assert.NotEmpty(schema.Commands);
+        Assert.Equal("ToDooo2", schema.App);
         Assert.All(schema.Commands, command => Assert.False(string.IsNullOrWhiteSpace(command.Usage)));
         Assert.Contains(schema.Commands, command => command.Cmd == "cal.add");
     }

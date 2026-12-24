@@ -1,5 +1,6 @@
 # ToDooo2 release helper.
-# Bumps csproj + manifest, tests, publishes x64 and ARM64, then packs both ZIPs.
+# Bumps app/CLI versions, manifest and Skill, tests, publishes x64 and ARM64,
+# then packs both ZIPs.
 # When Inno Setup is installed it also builds both installers.
 # ASCII-only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
 #
@@ -45,11 +46,20 @@ function Update-ManifestVersion {
     Set-Content -Path $Path -Value $text -NoNewline -Encoding UTF8
 }
 
+function Update-SkillVersion {
+    param([string]$Path, [string]$Version)
+    $text = Get-Content $Path -Raw
+    $text = [regex]::Replace($text, '(?m)^version:\s*[^\r\n]+', "version: $Version")
+    Set-Content -Path $Path -Value $text -NoNewline -Encoding UTF8
+}
+
 Remove-Item -LiteralPath $publishRoot -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host "[1/7] Version -> $Version"
 Update-CsprojVersion -Path $csproj -Version $Version
+Update-CsprojVersion -Path $cliProj -Version $Version
 Update-ManifestVersion -Path $manifest -Version $Version
+Update-SkillVersion -Path (Join-Path $root 'skills/todooo/SKILL.md') -Version $Version
 
 Write-Host "[2/7] Release notes -> $Version"
 $changelog = Join-Path $root 'CHANGELOG.md'
@@ -102,6 +112,11 @@ foreach ($arch in $architectures) {
     dotnet publish $cliProj -c Release -r $arch.Rid --self-contained `
         -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $cliDir
     if ($LASTEXITCODE -ne 0) { throw "CLI publish failed for $($arch.Rid): $LASTEXITCODE" }
+    $cliVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo(
+        (Join-Path $cliDir 'td.exe')).FileVersion
+    if ($cliVersion -ne "$Version.0") {
+        throw "CLI version mismatch for $($arch.Rid): expected $Version.0, got $cliVersion"
+    }
 }
 
 Write-Host '[5/7] Packing ZIPs'
