@@ -12,7 +12,7 @@ public sealed partial class ReminderService : IAsyncDisposable
     private readonly SyncEngine? sync;
     private ICloudClient client => cloudClient ?? throw new CoreException("AUTH_REQUIRED", "This account only stores reminders on this PC.").WithPresentation("ErrorLocalAccountNoICloud");
     public bool IsLocalDemo => cloudClient is null;
-    public string Account => cloudClient?.Account ?? string.Empty;
+    public string Account => cloudClient?.Account ?? (IsLocalDemo ? "demo" : string.Empty);
     public bool IsAuthenticated => cloudClient?.Connected == true && !cloudClient.PendingTwoFactor;
     private readonly SemaphoreSlim clientGate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
@@ -42,10 +42,13 @@ public sealed partial class ReminderService : IAsyncDisposable
         catch { cache.Dispose(); throw; }
         authSnapshot = (JsonObject)J.Node(new { authenticated = true, apple_id = "demo", needs_2fa = false, restoring = false, local_only = true });
     }
+    public static ReminderService OpenDemo(string dataDirectory) =>
+        new(new Cache(Path.Combine(dataDirectory, "demo", "cache.db")));
+
     public static ReminderService OpenDemo(string dataDirectory, string? password)
     {
         DemoAccount.ValidatePassword(password);
-        return new ReminderService(new Cache(Path.Combine(dataDirectory, "demo", "cache.db")));
+        return OpenDemo(dataDirectory);
     }
     private bool QueueSync(bool full = false, bool automatic = false)
     {

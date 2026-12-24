@@ -1,137 +1,186 @@
 # ToDooo2
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md)
 
-A lightweight Windows 11 desktop todo and calendar companion built with **WinUI 3**, **.NET 11**, and **SQLite**. Todos stay on your machine; calendar events sync with iCloud.
-
-<p align="center">
-  <img src="docs/images/main.png" width="460" alt="Main window">
-</p>
-
-## Features
-
-### Todos
-
-- **Quick capture with natural language** — Type inline, or open the full editor. Dates and times are parsed automatically (`tomorrow 3pm`, `friday 10:30`), as are recurrence (`daily` / `weekly` / `monthly`) and importance (`!important` / `!!`).
-- **Subtasks & notes** — Each task can carry subtasks, each with its own note, due time, and drag-reorder. When every subtask is checked you're asked whether to complete the parent too.
-- **Views & batch actions** — Filter tabs (All / Active / Important / Done) with a configurable default, reorderable smart views (Today / Tomorrow / This Week / Overdue), live search, and one-click postpone of everything overdue to today.
-- **Reminders & hotkeys** — Windows toast notifications with **Mark Done** and **Snooze 10 min** buttons on the notification itself, plus global hotkeys for showing the window and quick capture, tray menu, launch at startup, and JSON import/export.
-- **Acrylic appearance** — Follows the system theme live, with a transparency slider and optional fade-on-mouse-leave.
+**One iCloud sign-in. Apple Reminders and Apple Calendar together.**
+ToDooo2 is a lightweight Windows 11 desktop client that rebuilds the Apple Reminders experience — lists, tags, subtasks and notifications — with WinUI 3, and brings a month-view Apple Calendar, sticky notes, a CLI and an AI Skill into the same app.
 
 <p align="center">
-  <img src="docs/images/editor.png" width="440" alt="Edit a todo">
+  <img src="docs/images/main.png" width="360" alt="ToDooo2 main window: reminder list tabs, task cards, due dates and tags">
 </p>
+
+## Why ToDooo2
+
+- **One account, two syncs** — Apple Reminders and Apple Calendar share a single iCloud sign-in. No separate server address or app-specific password any more.
+- **True two-way sync** — Creating, editing, completing, deleting or moving a reminder on Windows writes back to iCloud. Calendar events also sync both ways, including rescheduling and moving between calendars.
+- **Rebuilt for Windows** — Not a web page in a window: a native WinUI 3 interface with dark mode, acrylic, multi-monitor DPI handling, touch-friendly window dragging and system notifications.
+- **Local cache and offline queue** — Keep browsing and editing through network hiccups. Pending edits go into a persistent queue and resume syncing when the connection returns.
+- **Agent-ready** — The installer bundles `td.exe` and the `todooo` Skill, with every command discoverable through `td schema --json`.
+
+## Interface
+
+### Reminders
+
+<p align="center">
+  <img src="docs/images/main.png" width="360" alt="Reminders view">
+</p>
+
+- Reminder lists appear as tabs that can be reordered by dragging, and their collapsed state is remembered. Dragging a task onto another tab moves it to that reminder list.
+- Smart views show counts for Today / Tomorrow / This Week / Overdue, with a choice of all lists or a single list.
+- Task cards support due dates, notes, tags, important flags, subtasks, recurrence rules and completion state.
+- The search box only appears when search is expanded. Completed items linger briefly instead of vanishing the moment they are checked.
+- The add-task composer uses an acrylic surface tinted with the current list colour. On confirm it shrinks into a circular sync indicator, then eases back into the plus button.
+- Unwanted reminder lists can be hidden from the main window and settings. Hiding only affects display; iCloud data is never deleted.
 
 ### Calendar
 
-- **Two-way iCloud sync** — Connect with an Apple ID and an app-specific password. Events live in iCloud; todos stay local. Writes apply locally first and are pushed in the background, with a persistent retry queue for offline use.
-- **Month and day views** — Multi-day events render as continuous bars laid out by week; single-day events and todos are mixed into the cells by time.
-- **Per-calendar colors and filters** — Colors come from iCloud, and each calendar can be toggled on or off.
-- **Drag to reschedule** — Drag a single-day event onto another date and the change syncs right away.
-- **Recurring events** — Daily / weekly / biweekly / monthly / yearly, with EXDATE and per-occurrence overrides handled correctly. Editing or deleting offers "this event only" or "the whole series".
-- **Move between calendars** — Reassign an event to a different calendar.
-- **Free window** — The calendar is an independent window that remembers its position and size, and resizes from all four edges and corners.
-
 <p align="center">
-  <img src="docs/images/calendar.png" width="980" alt="Calendar window">
+  <img src="docs/images/calendar.png" width="940" alt="ToDooo2 calendar: Apple Calendar events and reminders">
 </p>
 
-### Settings
+- Month and day views, with all-day, multi-day and recurring events rendered in their Apple Calendar colours.
+- Drag a single-day event to reschedule it, or move an event to another calendar.
+- Each calendar can be toggled independently. Reminders have their own filter inside the calendar, so you can choose which reminder lists appear there.
+- The calendar sidebar lists the selected day's events and reminders. In the month view, reminders are marked with solid dots in their list colour.
+- The calendar is its own window with remembered position and size, edge resizing and auto-hide behaviour.
 
-- Categorized into General / Reminders / Calendar, with a sidebar that collapses to icons on narrow windows.
-- The calendar page walks through generating an app-specific password, with a direct link to `account.apple.com` — including the note that changing your Apple ID password invalidates every app-specific password.
+### Sticky notes
+
+- Separate coloured note windows with pin-on-top, font size, opacity, auto-retract at the top edge, and restoration of the notes that were open last time.
+- In sticky-note page mode, the add button sits in the bottom-right corner as a circular plus in the current note colour.
+- Clicking an already-open note in the sticky-note manager brings that window to the front and flashes it once in its own colour so you can find it.
+
+### Settings and notifications
+
+- The General page brings iCloud connection status, switch account and sign out together in one place.
+- The Calendar page manages auto-refresh, default calendar, font size, first day of the week and the month-view title style.
+- Reminder notifications offer **Done** and **Dismiss**; due reminders and recurrence rules are processed continuously by the app.
+- In-app updates pull from the [yeyt97/ToDooo2](https://github.com/yeyt97/ToDooo2) Releases and pick the x64 or ARM64 package matching the running Windows architecture.
+
+## How iCloud sync works
+
+ToDooo2 signs in through Apple's official login page, including two-factor authentication, and stores the session in Windows Credential Manager. Reminders and calendar both obtain their service endpoints from that one session:
+
+- **Reminders** use the iCloud Reminders data API, preserving lists, tags, subtasks, completion state and recurrence rules.
+- **Calendar** uses the calendar service of the same account, caches raw iCalendar data and expands recurring events on read.
+- Every write is applied locally first and then queued for sync; failed operations are never silently dropped.
+- Signing out only ends the session — existing local caches stay on the PC and you will be asked to sign in to iCloud again next time.
+
+> ToDooo2 is a personal open-source project and is not affiliated with Apple. Sync depends on Apple's iCloud services. Windows 11 22H2 or later is required.
 
 ## Install
 
-- **Installer (recommended)** — Download `ToDooo-<version>-setup.exe` (x64) or `ToDooo-<version>-arm64-setup.exe` (ARM64) from [Releases](https://github.com/yeyt97/ToDooo2/releases). It installs per-user (no admin prompt) and adds a Start Menu shortcut and an uninstaller.
-- **Portable** — Download `ToDooo-<version>-win-x64.zip` or `ToDooo-<version>-win-arm64.zip`, extract anywhere, and run `ToDooo.exe`.
+Download from [Releases](https://github.com/yeyt97/ToDooo2/releases):
 
-Both forms share `%LocalAppData%\ToDooo`, so reinstalling or replacing files keeps your tasks, settings, and calendar cache. In-app updates follow the latest Release in `yeyt97/ToDooo2` and download the package matching the current Windows architecture. Builds are not code-signed yet, so SmartScreen may ask you to confirm on first run.
+| Architecture | Installer | Portable |
+| --- | --- | --- |
+| Windows x64 | `ToDooo-<version>-setup.exe` | `ToDooo-<version>-win-x64.zip` |
+| Windows ARM64 | `ToDooo-<version>-arm64-setup.exe` | `ToDooo-<version>-win-arm64.zip` |
 
-## Requirements
+The installer is per-user and needs no administrator rights. The portable ZIP runs `ToDooo.exe` after extraction. Both packages include:
 
-- **Runtime**: Windows 11 22H2 (Build 22621) or later, `x64` and `ARM64`
-- **Build from source**: [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows App SDK workload
+- a self-contained app that needs no separate .NET runtime;
+- the `cli/td.exe` command-line tool;
+- the `skills/todooo/SKILL.md` AI Skill.
 
-The calendar connection needs an Apple ID with two-factor authentication enabled, so that an app-specific password can be generated.
+Current builds are not code-signed, so SmartScreen may prompt on first launch. Choose "More info → Run anyway".
 
-## Build, Test & Publish
+## Data location and privacy
+
+The default data directory is `%LocalAppData%\ToDoooApple`:
+
+- `icloud/cache.db` — Apple Reminders cache, tags and the pending upload queue;
+- `todo.db` — Apple Calendar cache and local app state;
+- `settings.json` — appearance, window bounds, filters, visible lists and sync preferences;
+- Windows Credential Manager — the encrypted iCloud session.
+
+The app sends no telemetry and uses no third-party analytics. Beyond Apple iCloud sync, the only network access is the place-search provider you explicitly enable when using location suggestions.
+
+## CLI and AI Skill
+
+Both the portable and installed builds expose `td` in a terminal:
 
 ```powershell
-# Build (Debug)
-dotnet build src/ToDooo.App/ToDooo.csproj -p:Platform=x64
-
-# Run unit tests
-dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
-
-# Publish self-contained Release builds (end users need no .NET runtime)
-dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
-dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 -p:WindowsAppSDKSelfContained=true
-
-# One-step release: bump version, test, publish x64/ARM64, and build ZIPs/installers
-pwsh scripts/release.ps1 -Version 2.0.0
+td status --json
+td schema --json
+td todo list --filter open --json
+td cal list --from 2026-12-01 --to 2026-12-31 --json
 ```
 
-The live iCloud tests are skipped unless both `CALDAV_APPLE_ID` and `CALDAV_APP_PASSWORD` are set:
+`td` hands commands to the running ToDooo2 instance over a named pipe, so the UI updates immediately and notifications and iCloud sync stay with the desktop app. Install the Skill:
+
+```powershell
+npx skills add yeyt97/ToDooo2
+```
+
+Run `td schema --json` at any time for the full list of commands, parameters, time formats and exit codes.
+
+## Build from source
+
+Requires Windows 11, the [.NET 11 SDK](https://dotnet.microsoft.com/) and the Windows App SDK build tools.
+
+```powershell
+# Debug build
+dotnet build src/ToDooo.App/ToDooo.csproj -p:Platform=x64
+
+# Unit tests
+dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
+
+# Self-contained publish
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 -p:WindowsAppSDKSelfContained=true
+```
+
+The one-step release script keeps the app, CLI and Skill versions in sync, runs the tests, and builds the x64 and ARM64 app, `td.exe`, ZIPs and installers:
+
+```powershell
+pwsh scripts/release.ps1 -Version 2.0.1
+```
+
+Pushing a `v*` tag makes GitHub Actions build both architectures in parallel, generate the installers, verify versions and publish the GitHub Release.
+
+Live iCloud tests are skipped by default. Enable them with:
 
 ```powershell
 $env:CALDAV_APPLE_ID = 'you@example.com'
-$env:CALDAV_APP_PASSWORD = 'xxxx-xxxx-xxxx-xxxx'
+$env:CALDAV_APP_PASSWORD = 'your-app-password'
 dotnet test --filter LiveICloud
 ```
 
-Version numbers live in `ToDooo.csproj` and `app.manifest`; the settings page reads the assembly version at runtime. Pushing a `v*` tag triggers `.github/workflows/release.yml`, which re-runs tests, packs the ZIP and installer, and publishes a GitHub Release.
+## Demo data and screenshots
 
-## Screenshots with demo data
-
-The images above are rendered from a throwaway dataset, not from real user data. To regenerate them:
+The README screenshots use entirely fictional data and never come from a real account. Demo mode only opens local test reminder lists and makes no iCloud connection:
 
 ```powershell
-$env:TODOOO_DATA_DIR = 'C:\temp\todooo-demo'
+$env:TODOOO_DATA_DIR = "$env:TEMP\todooo-demo"
+$env:TODOOO_DEMO_ACCOUNT = "1"
 python scripts/make-demo-data.py
-# launch the app with the same variable set, then:
-pwsh scripts/capture-readme-shots.ps1
+
+# Build once with these same environment variables, then launch ToDooo.exe
+dotnet build src/ToDooo.App/ToDooo.csproj -c Debug -p:Platform=x64
 ```
 
-`TODOOO_DATA_DIR` moves the whole data directory and the single-instance key, so a demo instance can run alongside your normal one without touching real data.
+`TODOOO_DATA_DIR` switches both the data directory and the single-instance name, so a demo instance can run next to your normal one without touching real data. `TODOOO_DEMO_ACCOUNT=1` forces the local demo account.
 
-## Project Structure
+## Project structure
 
 ```text
 src/ToDooo.App/
-├── MainWindow.xaml(.cs)         # Window lifecycle, hotkeys, WndProc, calendar/settings host
-├── MainWindow.Tray.cs           # Tray icon and menus, undo bar, JSON import/export, toast callbacks
-├── MainWindow.Dock.cs           # Edge resizing and synchronized top-edge retract
-├── MainWindow.Filters.cs        # Search bar, filter tabs, smart views, accelerators
-├── MainWindow.Todos.cs          # Quick add, task cards, context menus, subtask interactions
-├── Models/                      # TodoItem, SubtaskItem, SmartView, CalendarEvent
-├── Services/                    # SQLite repositories, settings, reminders, CalDAV sync, iCalendar
-├── ViewModels/                  # MainViewModel filtering, sorting, persistence orchestration
-├── Views/                       # Calendar host and pane, settings, editors, month layout
-├── Helpers/                     # NaturalDateParser, Bind, DpiScale, TimePickerSizing, WindowEdgeResize
-├── Interop/                     # NativeMethods, WindowAcrylic, WindowCloak, WindowSnap, TrayIcon
-└── Themes/                      # Shared brushes and control styles
-tests/ToDooo.Tests/              # xUnit tests (models, ViewModel, repositories, parser, iCalendar)
-scripts/                         # release.ps1, demo data and README screenshot helpers
+├── MainWindow.xaml(.cs)          # Main window, hotkeys, tray and plugin host
+├── MainWindow.CloudTabs.cs       # Reminder list tabs and groups
+├── MainWindow.ListComposer.cs    # Add-task composer and confirm animation
+├── MainWindow.TodoMorph.cs       # Task, subtask and drag interactions
+├── Services/                     # Sync, cache, notifications, settings, auto-update
+├── Services/ICloud/              # Unified session, reminders and calendar transport
+├── ViewModels/                   # Filtering, sorting and list state
+├── Views/                        # Calendar, settings, editor and sticky note windows
+├── Models/                       # Task, tag, reminder list and calendar event models
+└── Helpers/                      # DPI, window dragging, natural-language dates
+src/ToDooo.Cli/                   # td command-line entry point
+skills/todooo/SKILL.md            # Agent Skill
+tests/ToDooo.Tests/               # xUnit tests
+scripts/                          # Release and demo data scripts
 ```
-
-## How the calendar sync works
-
-- **Masters, not flattened copies** — Synced resources are stored as the original `.ics` text, and occurrences are expanded when read. This keeps `RRULE`, `EXDATE`, and `RECURRENCE-ID` overrides authoritative instead of drifting from a second copy.
-- **Local-first writes** — Every create, edit, and delete applies locally first, then pushes. Failures go into a persistent queue that is replayed on reconnect; the sync icon shows a small amber dot while anything is pending.
-- **Coalesced drags** — Dragging several events in a row batches into a single push after a short quiet period, instead of one connection per event.
-- **Moving between calendars** — CalDAV has no move operation, so an event is re-created in the target collection and the old resource is deleted, with the deletion queued if it fails.
-
-## Local Data
-
-Stored under `%LocalAppData%\ToDooo\`:
-
-- `todo.db` — SQLite database for tasks, subtasks, calendar cache, and the pending-sync queue
-- `settings.json` — Theme, transparency, default tab, hotkeys, smart views, window bounds, and the encrypted calendar password
-
-The calendar password is encrypted with Windows DPAPI (current user scope), so copying `settings.json` to another machine or account does not expose it.
-
-Replacing the executable directory preserves all local data.
 
 ## License
 

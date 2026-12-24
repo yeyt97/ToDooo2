@@ -1,78 +1,252 @@
 """
-为 README 截图生成一套虚构的演示数据。
+Generate fictional data for the README screenshots.
 
-只往 TODOOO_DATA_DIR 指向的临时目录里写，绝不碰真实数据目录。
-用法：
-    $env:TODOOO_DATA_DIR = 'C:\\temp\\todooo-demo'
-    python scripts/make-demo-data.py
+The app runs with TODOOO_DEMO_ACCOUNT=1 against the same throwaway
+TODOOO_DATA_DIR. This creates:
+
+- icloud/demo/cache.db: local-only demo reminders and lists
+- todo.db: cached Apple Calendar collections and events
+- settings.json: a readable dark theme and useful window defaults
+
+Nothing here touches the real ToDooo data directory or any iCloud account.
 """
 
+import json
 import os
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, date
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+
 
 ROOT = os.environ.get("TODOOO_DATA_DIR")
 if not ROOT:
     raise SystemExit("Set TODOOO_DATA_DIR first (point it at a throwaway folder).")
 
-real = os.path.join(os.environ["LOCALAPPDATA"], "ToDooo")
-if os.path.abspath(ROOT).lower() == os.path.abspath(real).lower():
-    raise SystemExit("Refusing to write demo data into the real data directory.")
+ROOT_PATH = Path(ROOT).expanduser().resolve()
+REAL_PATH = (Path(os.environ["LOCALAPPDATA"]) / "ToDoooApple").resolve()
+if ROOT_PATH == REAL_PATH:
+    raise SystemExit("Refusing to write demo data into the real ToDooo data directory.")
 
-os.makedirs(ROOT, exist_ok=True)
-db_path = os.path.join(ROOT, "todo.db")
-if os.path.exists(db_path):
-    os.remove(db_path)
-
-FMT = "%Y-%m-%dT%H:%M:%S"
-TODAY = date.today()
-NOW = datetime.now()
+NOW = datetime.now().astimezone()
+TODAY = NOW.date()
+UTC_ISO = "%Y-%m-%dT%H:%M:%S.%fZ"
+LOCAL_ISO = "%Y-%m-%dT%H:%M:%S"
 
 
-def dt(days, hour, minute=0):
-    return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute) + timedelta(days=days)
+def local_dt(days: int, hour: int, minute: int = 0) -> datetime:
+    return datetime.combine(TODAY + timedelta(days=days), time(hour, minute), NOW.tzinfo)
 
 
-def stamp(value):
-    return value.strftime(FMT)
+def utc_iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime(UTC_ISO)
 
 
-con = sqlite3.connect(db_path)
-cur = con.cursor()
+def local_iso(value: datetime) -> str:
+    return value.strftime(LOCAL_ISO)
 
-# ---- schema：与应用的 TodoRepository / CalendarRepository 保持一致 ----
+
+def fresh_sqlite(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(str(path) + suffix)
+        if candidate.exists():
+            candidate.unlink()
+    return sqlite3.connect(path)
+
+
+# ---------------------------------------------------------------------------
+# Reminders: the local demo account uses icloud/demo/cache.db
+# ---------------------------------------------------------------------------
+
+cache_path = ROOT_PATH / "icloud" / "demo" / "cache.db"
+cache = fresh_sqlite(cache_path)
+cur = cache.cursor()
 cur.executescript(
     """
-    CREATE TABLE todos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE lists (
+        id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
-        is_done INTEGER NOT NULL DEFAULT 0,
-        is_important INTEGER NOT NULL DEFAULT 0,
-        due_at TEXT NULL,
-        recurrence INTEGER NOT NULL DEFAULT 0,
-        tag_index INTEGER NOT NULL DEFAULT -1,
-        sort_order REAL NOT NULL DEFAULT 0,
+        color_hex TEXT,
+        count INTEGER NOT NULL DEFAULT 0,
+        is_group INTEGER NOT NULL DEFAULT 0,
+        position INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE reminders (
+        id TEXT PRIMARY KEY,
+        list_id TEXT NOT NULL,
+        parent_id TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        due_date TEXT,
+        priority INTEGER NOT NULL DEFAULT 0,
+        completed INTEGER NOT NULL DEFAULT 0,
+        completed_date TEXT,
+        flagged INTEGER NOT NULL DEFAULT 0,
+        all_day INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        created TEXT,
+        modified TEXT,
+        change_tag TEXT,
+        notified INTEGER NOT NULL DEFAULT 0,
+        dirty INTEGER NOT NULL DEFAULT 0,
+        recurrence TEXT,
+        recurrence_ids TEXT,
+        time_zone TEXT
+    );
+    CREATE TABLE tags (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        reminder_id TEXT NOT NULL
+    );
+    CREATE TABLE related_records (
+        id TEXT PRIMARY KEY,
+        record_type TEXT NOT NULL,
+        json TEXT NOT NULL
+    );
+    CREATE TABLE outbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        reminder_id TEXT NOT NULL,
+        op TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        base_tag TEXT,
         created_at TEXT NOT NULL,
-        completed_at TEXT NULL,
-        due_notified INTEGER NOT NULL DEFAULT 0,
-        snooze_until TEXT NULL,
-        note TEXT NOT NULL DEFAULT ''
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
     );
-    CREATE INDEX idx_todos_order ON todos(sort_order);
-
-    CREATE TABLE subtasks (
+    CREATE TABLE conflicts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        todo_id INTEGER NOT NULL,
-        title TEXT NOT NULL,
-        is_done INTEGER NOT NULL DEFAULT 0,
-        sort_order REAL NOT NULL DEFAULT 0,
-        due_at TEXT NULL,
-        due_notified INTEGER NOT NULL DEFAULT 0,
-        note TEXT NOT NULL DEFAULT ''
+        reminder_id TEXT NOT NULL,
+        local_json TEXT NOT NULL,
+        remote_json TEXT NOT NULL,
+        detected_at TEXT NOT NULL,
+        resolved INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX idx_subtasks_todo ON subtasks(todo_id);
+    """
+)
 
+LISTS = [
+    ("demo-work", "工作", "#3B82F6", 4),
+    ("demo-life", "生活", "#22C55E", 4),
+    ("demo-study", "学习", "#A855F7", 3),
+    ("demo-ideas", "灵感", "#F59E0B", 2),
+]
+for position, (list_id, title, color, count) in enumerate(LISTS):
+    cur.execute(
+        "INSERT INTO lists(id,title,color_hex,count,is_group,position) VALUES(?,?,?,?,0,?)",
+        (list_id, title, color, count, position),
+    )
+
+REMINDERS = [
+    # id, list, parent, title, note, due days, hour, minute, flagged, completed, all_day
+    ("task-review", "demo-work", None, "准备产品评审演示", "把新流程、交互稿和关键数据整理进演示稿。", 0, 15, 0, 1, 0, 0),
+    ("task-followup", "demo-work", "task-review", "确认评审会议室", None, -1, 10, 0, 0, 1, 0),
+    ("task-outline", "demo-work", "task-review", "完成演示大纲", None, -1, 16, 0, 0, 1, 0),
+    ("task-rehearse", "demo-work", "task-review", "完整彩排一次", "重点检查 10 分钟的时间分配。", 0, 13, 30, 0, 0, 0),
+    ("task-review-notes", "demo-work", None, "整理季度复盘", "汇总三个项目的进展、风险和下一步。", 1, 17, 0, 0, 0, 0),
+    ("task-vendor", "demo-work", None, "回复供应商邮件", None, 2, 11, 0, 0, 0, 0),
+    ("task-report", "demo-work", None, "发送本周周报", "已完成，保留在列表中展示完成态。", -1, 18, 0, 0, 1, 0),
+    ("task-checkup", "demo-life", None, "预约年度体检", "记得空腹，并带上既往检查报告。", 2, 9, 30, 1, 0, 0),
+    ("task-groceries", "demo-life", None, "周末采购清单", "牛奶、燕麦、水果和咖啡豆。", 3, 18, 0, 0, 0, 0),
+    ("task-plants", "demo-life", None, "给阳台植物换盆", None, 6, 10, 0, 0, 0, 0),
+    ("task-rent", "demo-life", None, "续签停车位", None, None, 0, 0, 0, 0, 0),
+    ("task-book", "demo-study", None, "读《设计数据密集型应用》第 4 章", "记下编码、复制和一致性之间的取舍。", 4, 20, 30, 0, 0, 0),
+    ("task-notes", "demo-study", None, "整理读书笔记", "把划线的段落整理成一篇短文。", 5, 21, 0, 0, 0, 0),
+    ("task-course", "demo-study", None, "完成在线课程作业", None, -2, 19, 0, 0, 1, 0),
+    ("task-sticky", "demo-ideas", None, "做一个更安静的便签窗口", "少一点装饰，多一点触感。", None, 0, 0, 0, 0, 0),
+    ("task-shortcut", "demo-ideas", None, "设计一键收集入口", "全局快捷键呼出，输入后回车即保存。", None, 0, 0, 0, 0, 0),
+]
+
+for (
+    reminder_id,
+    list_id,
+    parent_id,
+    title,
+    note,
+    days,
+    hour,
+    minute,
+    flagged,
+    completed,
+    all_day,
+) in REMINDERS:
+    due = utc_iso(local_dt(days, hour, minute)) if days is not None else None
+    completed_at = utc_iso(NOW - timedelta(hours=3)) if completed else None
+    cur.execute(
+        """
+        INSERT INTO reminders(
+            id,list_id,parent_id,title,description,due_date,priority,completed,
+            completed_date,flagged,all_day,deleted,created,modified,change_tag,
+            notified,dirty,recurrence,recurrence_ids,time_zone
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,NULL,0,0,NULL,NULL,?)
+        """,
+        (
+            reminder_id,
+            list_id,
+            parent_id,
+            title,
+            note or "",
+            due,
+            1 if flagged else 0,
+            completed,
+            completed_at,
+            flagged,
+            all_day,
+            utc_iso(NOW - timedelta(days=8)),
+            utc_iso(NOW - timedelta(hours=2)),
+            "Asia/Shanghai",
+        ),
+    )
+
+TAGS = [
+    ("tag-review", "评审", "task-review"),
+    ("tag-product", "产品", "task-review"),
+    ("tag-recap", "复盘", "task-review-notes"),
+    ("tag-communication", "沟通", "task-vendor"),
+    ("tag-health", "健康", "task-checkup"),
+    ("tag-home", "家庭", "task-groceries"),
+    ("tag-reading", "阅读", "task-book"),
+    ("tag-notes", "笔记", "task-notes"),
+    ("tag-idea", "想法", "task-sticky"),
+]
+cur.executemany("INSERT INTO tags(id,name,reminder_id) VALUES(?,?,?)", TAGS)
+
+cur.executemany(
+    "INSERT INTO meta(key,value) VALUES(?,?)",
+    [
+        ("schema_version", "3"),
+        ("demo_seeded", "1"),
+        (
+            "settings",
+            json.dumps(
+                {
+                    "theme": "dark",
+                    "sync_minutes": 1,
+                    "notifications_enabled": True,
+                    "default_list_id": "demo-work",
+                    "onboarded": True,
+                    "list_order": ["demo-work", "demo-life", "demo-study", "demo-ideas"],
+                    "reminder_order": {},
+                },
+                ensure_ascii=False,
+            ),
+        ),
+    ],
+)
+cache.commit()
+cache.close()
+
+
+# ---------------------------------------------------------------------------
+# Calendar: todo.db stores the visible Apple Calendar cache
+# ---------------------------------------------------------------------------
+
+calendar_path = ROOT_PATH / "todo.db"
+calendar = fresh_sqlite(calendar_path)
+cur = calendar.cursor()
+cur.executescript(
+    """
     CREATE TABLE calendar_sources (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         href TEXT NOT NULL UNIQUE,
@@ -82,7 +256,6 @@ cur.executescript(
         sort_order INTEGER NOT NULL DEFAULT 0,
         sync_token TEXT NULL
     );
-
     CREATE TABLE calendar_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         calendar_href TEXT NOT NULL,
@@ -105,9 +278,6 @@ cur.executescript(
         class TEXT NOT NULL DEFAULT 'PUBLIC',
         priority INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX idx_events_range ON calendar_events(start_at);
-    CREATE INDEX idx_events_calendar ON calendar_events(calendar_href);
-
     CREATE TABLE calendar_pending (
         resource_href TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -115,7 +285,6 @@ cur.executescript(
         etag TEXT NOT NULL DEFAULT '',
         payload TEXT NOT NULL DEFAULT ''
     );
-
     CREATE TABLE calendar_event_masters (
         resource_href TEXT PRIMARY KEY,
         calendar_href TEXT NOT NULL,
@@ -123,154 +292,169 @@ cur.executescript(
         etag TEXT NOT NULL DEFAULT '',
         raw_ics TEXT NOT NULL DEFAULT ''
     );
+    CREATE INDEX idx_events_range ON calendar_events(start_at);
+    CREATE INDEX idx_events_calendar ON calendar_events(calendar_href);
     CREATE INDEX idx_masters_calendar ON calendar_event_masters(calendar_href);
     """
 )
 
-# ---- 待办：虚构的工作与生活事项，覆盖各种状态 ----
-# (标题, 完成, 重要, 截止偏移天, 时, 分, 标签, 重复, 备注)
-TODOS = [
-    ("整理季度复盘材料", 0, 1, 0, 17, 0, 0, 0, "把三个项目的进展和风险整理成一页纸"),
-    ("给新同事开通系统账号", 0, 0, 0, 11, 30, 1, 0, ""),
-    ("预约体检", 0, 1, 1, 9, 0, 2, 0, "记得空腹"),
-    ("续签办公场地合同", 0, 0, 2, 15, 0, 0, 0, ""),
-    ("准备周会演示", 0, 1, 3, 10, 0, 1, 2, "讲清楚这周做完的和下周要做的"),
-    ("缴纳水电费", 0, 0, 4, 20, 0, 3, 3, ""),
-    ("读《重构》第 3 章", 0, 0, None, 0, 0, 4, 0, "做好笔记，下周分享"),
-    ("整理书架", 0, 0, None, 0, 0, -1, 0, ""),
-    ("提交差旅报销单", 1, 0, -1, 16, 0, 0, 0, ""),
-    ("回复供应商邮件", 1, 0, -2, 14, 0, 1, 0, ""),
+CALENDARS = [
+    ("demo://calendar/work", "工作", "#3B82F6"),
+    ("demo://calendar/personal", "个人", "#F97316"),
+    ("demo://calendar/family", "家庭", "#22C55E"),
+    ("demo://calendar/study", "学习", "#A855F7"),
 ]
-
-cur.execute("DELETE FROM todos")
-cur.execute("DELETE FROM subtasks")
-for i, (title, done, important, off, hh, mm, tag, recur, note) in enumerate(TODOS):
-    due = dt(off, hh, mm) if off is not None else None
+for position, (href, name, color) in enumerate(CALENDARS):
     cur.execute(
-        """INSERT INTO todos
-           (title, is_done, is_important, due_at, recurrence, tag_index, sort_order,
-            created_at, completed_at, note)
-           VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        (
-            title, done, important, stamp(due) if due else None, recur, tag,
-            float(i) * 10.0, stamp(NOW - timedelta(days=3)),
-            stamp(NOW - timedelta(hours=5)) if done else None, note,
-        ),
+        "INSERT INTO calendar_sources(href,display_name,color,is_visible,sort_order) VALUES(?,?,?,1,?)",
+        (href, name, color, position),
     )
 
-# 子任务：给前几条挂上，展示进度和层级
-SUBTASKS = {
-    1: [("导出各项目工时", 1), ("写风险清单", 0), ("和产品确认数据", 0)],
-    2: [("填申请表", 1), ("等主管审批", 0)],
-    5: [("列演示大纲", 1), ("补两张图表", 0), ("提前试一遍投影", 0)],
-    4: [("确认新租金", 0), ("准备纸质材料", 0)],
-}
-for todo_id, items in SUBTASKS.items():
-    for j, (text, done) in enumerate(items):
-        cur.execute(
-            """INSERT INTO subtasks (todo_id, title, is_done, sort_order, due_at, note)
-               VALUES (?,?,?,?,?,?)""",
-            (todo_id, text, done, float(j) * 10.0, None, ""),
-        )
-
-# ---- 日历源：虚构的四个日历 ----
-SOURCES = [
-    ("demo/calendars/work/", "工作", "#4D8FE3"),
-    ("demo/calendars/personal/", "个人", "#F08A3C"),
-    ("demo/calendars/family/", "家庭", "#4CAF6D"),
-    ("demo/calendars/study/", "学习", "#9B6BE8"),
-]
-cur.execute("DELETE FROM calendar_sources")
-for i, (href, name, color) in enumerate(SOURCES):
-    cur.execute(
-        """INSERT INTO calendar_sources (href, display_name, color, is_visible, sort_order)
-           VALUES (?,?,?,1,?)""",
-        (href, name, color, i),
-    )
-
-cur.execute("DELETE FROM calendar_event_masters")
-cur.execute("DELETE FROM calendar_events")
+WORK, PERSONAL, FAMILY, STUDY = (item[0] for item in CALENDARS)
 
 
-def add_event(calendar, summary, start, end, all_day=False, rrule="", location="", description=""):
-    """写入一份母事件 ICS；列表展示由应用读取时按 RRULE 展开。"""
+def ical_utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def add_event(
+    calendar_href: str,
+    summary: str,
+    start: datetime,
+    end: datetime,
+    *,
+    all_day: bool = False,
+    location: str = "",
+    notes: str = "",
+    rrule: str = "",
+):
     uid = str(uuid.uuid4()).upper()
-    resource = f"{calendar}{uid}.ics"
-
-    def d(x):
-        return x.strftime("%Y%m%d")
-
-    def utc(x):
-        return x.strftime("%Y%m%dT%H%M%SZ")
-
+    resource_href = f"{calendar_href}/{uid}.ics"
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//ToDooo//Demo//EN",
+        "PRODID:-//ToDooo2//Demo//EN",
         "BEGIN:VEVENT",
         f"UID:{uid}",
-        f"DTSTAMP:{utc(NOW)}",
+        f"DTSTAMP:{ical_utc(NOW)}",
     ]
     if all_day:
-        lines.append(f"DTSTART;VALUE=DATE:{d(start)}")
-        lines.append(f"DTEND;VALUE=DATE:{d(end)}")
+        lines.append(f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}")
+        lines.append(f"DTEND;VALUE=DATE:{end.strftime('%Y%m%d')}")
     else:
-        lines.append(f"DTSTART;TZID=Asia/Shanghai:{start.strftime('%Y%m%dT%H%M%S')}")
-        lines.append(f"DTEND;TZID=Asia/Shanghai:{end.strftime('%Y%m%dT%H%M%S')}")
+        lines.append(f"DTSTART:{ical_utc(start)}")
+        lines.append(f"DTEND:{ical_utc(end)}")
     lines.append(f"SUMMARY:{summary}")
     if location:
         lines.append(f"LOCATION:{location}")
-    if description:
-        lines.append(f"DESCRIPTION:{description}")
+    if notes:
+        lines.append(f"DESCRIPTION:{notes}")
     if rrule:
         lines.append(f"RRULE:{rrule}")
-    lines += ["END:VEVENT", "END:VCALENDAR"]
+    lines.extend(["END:VEVENT", "END:VCALENDAR"])
+    raw_ics = "\r\n".join(lines) + "\r\n"
 
-    ics = "\r\n".join(lines) + "\r\n"
     cur.execute(
-        "INSERT INTO calendar_event_masters (resource_href, calendar_href, uid, etag, raw_ics) VALUES (?,?,?,?,?)",
-        (resource, calendar, uid, "", ics),
+        """
+        INSERT INTO calendar_event_masters(resource_href,calendar_href,uid,etag,raw_ics)
+        VALUES(?,?,?,?,?)
+        """,
+        (resource_href, calendar_href, uid, "", raw_ics),
     )
-    return resource
+    cur.execute(
+        """
+        INSERT INTO calendar_events(
+            calendar_href,resource_href,uid,start_at,end_at,is_all_day,summary,
+            location,recurrence_id,rrule,etag,last_modified,notes,url,categories,
+            is_busy,status,class,priority
+        ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,NULL,?,?,?,1,'CONFIRMED','PUBLIC',0)
+        """,
+        (
+            calendar_href,
+            resource_href,
+            uid,
+            local_iso(start),
+            local_iso(end),
+            1 if all_day else 0,
+            summary,
+            location,
+            rrule,
+            "",
+            notes,
+            "",
+            "",
+        ),
+    )
 
 
-W, P, F, S = SOURCES[0][0], SOURCES[1][0], SOURCES[2][0], SOURCES[3][0]
+# Timed work events
+add_event(WORK, "产品评审", local_dt(0, 14), local_dt(0, 15, 30), location="3F 创意会议室")
+add_event(WORK, "客户回访", local_dt(1, 11), local_dt(1, 12), location="线上会议")
+add_event(WORK, "一对一沟通", local_dt(2, 16), local_dt(2, 16, 45))
+monday = TODAY - timedelta(days=TODAY.weekday())
+start = datetime.combine(monday, time(10, 0), NOW.tzinfo)
+add_event(
+    WORK,
+    "团队周会",
+    start,
+    start + timedelta(hours=1),
+    location="大会议室",
+    rrule="FREQ=WEEKLY;BYDAY=MO",
+)
 
-# 本周的例会（每周重复，展示循环日程）
-add_event(W, "每周例会", dt(-14, 10), dt(-14, 11), rrule="FREQ=WEEKLY;BYDAY=MO", location="3 号会议室")
-# 跨日：出差
-add_event(W, "出差·杭州", dt(3, 0), dt(6, 0), all_day=True, description="客户现场沟通")
-# 多日项目周期
-add_event(W, "版本发布窗口", dt(1, 0), dt(4, 0), all_day=True)
-# 单日定时
-add_event(W, "一对一沟通", dt(0, 15), dt(0, 16))
-add_event(W, "需求评审", dt(2, 14), dt(2, 15, 30), location="线上")
-add_event(W, "供应商对接", dt(1, 11), dt(1, 12))
-add_event(P, "健身", dt(0, 19), dt(0, 20))
-add_event(P, "朋友聚餐", dt(2, 18, 30), dt(2, 20, 30), location="万象城")
-add_event(P, "牙医预约", dt(5, 9, 30), dt(5, 10))
-add_event(F, "家人生日", dt(4, 0), dt(5, 0), all_day=True)
-add_event(F, "周末露营", dt(9, 0), dt(11, 0), all_day=True, location="楠溪江")
-add_event(S, "读书会", dt(6, 19), dt(6, 21))
-add_event(S, "线上课程", dt(-3, 20), dt(-3, 21))
+# Multi-day and all-day events
+add_event(WORK, "杭州出差", local_dt(3, 0), local_dt(6, 0), all_day=True, location="客户现场")
+add_event(FAMILY, "家人生日", local_dt(4, 0), local_dt(5, 0), all_day=True)
+add_event(FAMILY, "周末露营", local_dt(8, 0), local_dt(10, 0), all_day=True, location="楠溪江")
 
-con.commit()
-con.close()
+# Personal and study events
+add_event(PERSONAL, "健身", local_dt(0, 19), local_dt(0, 20), location="社区运动中心")
+add_event(PERSONAL, "朋友聚餐", local_dt(2, 18, 30), local_dt(2, 20, 30), location="万象城")
+add_event(PERSONAL, "牙医预约", local_dt(6, 9, 30), local_dt(6, 10))
+add_event(STUDY, "读书会", local_dt(5, 19), local_dt(5, 21), location="城市书房")
+add_event(STUDY, "线上课程", local_dt(-2, 20), local_dt(-2, 21), notes="第 4 讲：复制与一致性")
 
-# settings.json：保持默认（日历同步关闭 = 纯离线）。
-# 用默认值就够了，但显式写一份，避免沿用上一次跑过的配置。
-import json
-settings_path = os.path.join(ROOT, "settings.json")
-with open(settings_path, "w", encoding="utf-8") as f:
-    json.dump({
-        "CalendarSyncEnabled": False,
-        "CalendarAppleId": "",
-        "CalendarPasswordCipher": "",
-        "CalendarRefreshMinutes": 0,
-        "ThemeMode": 1,
-        "WindowOpacity": 0.9,
-        "WindowTintMode": 1,
-    }, f, ensure_ascii=False, indent=2)
+calendar.commit()
+calendar.close()
 
-print("demo data written to", db_path)
-print("todos:", len(TODOS))
+
+# ---------------------------------------------------------------------------
+# App settings: readable dark appearance and useful screenshot geometry
+# ---------------------------------------------------------------------------
+
+settings = {
+    "WindowX": 820,
+    "WindowY": 90,
+    "WindowLogicalWidth": 500,
+    "WindowLogicalHeight": 820,
+    "WindowDpi": 96,
+    "ThemeMode": 1,
+    "WindowOpacity": 0.94,
+    "SmartViewEnabled": True,
+    "TodoTabOrder": ["demo-work", "demo-life", "demo-study", "demo-ideas"],
+    "HiddenTodoListIds": [],
+    "CalendarOpen": True,
+    "CalendarOpenOnStartup": True,
+    "CalendarX": 70,
+    "CalendarY": 80,
+    "CalendarWidth": 1160,
+    "CalendarHeight": 760,
+    "CalendarViewMode": 0,
+    "CalendarShowTodos": True,
+    "CalendarHideCompleted": True,
+    "CalendarHiddenTodoListIds": [],
+    "CalendarRefreshMinutes": 0,
+    "CalendarDetailsCollapsed": False,
+    "CalendarDrawerWidth": 250,
+    "CalendarFirstDayOfWeek": 1,
+    "ReminderLeadMinutes": 10,
+    "CalendarSyncEnabled": True,
+}
+(ROOT_PATH / "settings.json").write_text(
+    json.dumps(settings, ensure_ascii=False, indent=2) + "\n",
+    encoding="utf-8",
+)
+
+print(f"demo reminders: {cache_path}")
+print(f"demo calendar: {calendar_path}")
+print(f"demo settings: {ROOT_PATH / 'settings.json'}")

@@ -12,10 +12,13 @@ public sealed class ICloudRemindersService : IAsyncDisposable
 {
     private readonly CoreReminderService _engine;
     public string AppleId => _engine.Account;
+    public bool IsLocalDemo => _engine.IsLocalDemo;
 
-    public ICloudRemindersService(string dataDirectory)
+    public ICloudRemindersService(string dataDirectory, bool useLocalDemo = false)
     {
-        _engine = new CoreReminderService(dataDirectory);
+        _engine = useLocalDemo
+            ? CoreReminderService.OpenDemo(dataDirectory)
+            : new CoreReminderService(dataDirectory);
     }
 
     public Task StartAsync(CancellationToken token = default) => _engine.StartAsync(token);

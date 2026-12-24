@@ -100,7 +100,11 @@ public partial class App : Application
     {
         try
         {
-            var service = new ICloudRemindersService(Path.Combine(AppPaths.Root, "icloud"));
+            var useLocalDemo = string.Equals(
+                Environment.GetEnvironmentVariable("TODOOO_DEMO_ACCOUNT"),
+                "1",
+                StringComparison.Ordinal);
+            var service = new ICloudRemindersService(Path.Combine(AppPaths.Root, "icloud"), useLocalDemo);
             await service.StartAsync();
             var state = await service.WaitForRestoreAsync(TimeSpan.FromSeconds(12));
             if (state.Authenticated && !state.SignedOut) { ShowAppleWindow(service); return; }
@@ -139,7 +143,8 @@ public partial class App : Application
         var calendarTransport = new ICloudCalendarTransport(service);
         CalendarSync = new CalendarSyncService(
             CalendarCache, Settings, calendarTransport.SendAsync,
-            calendarTransport.GetServiceUrlAsync, service.AppleId);
+            calendarTransport.GetServiceUrlAsync, service.AppleId,
+            cloudSyncAvailable: !service.IsLocalDemo);
         var cloud = new AppleTodoRepository(service);
         _window = new MainWindow(cloud, Settings, Notifier, CalendarSync);
         Notifier.Fallback = _window.ShowBalloon;

@@ -50,6 +50,7 @@ public sealed class CalendarSyncService
     private readonly AppleCalendarTransportHandler? _transport;
     private readonly Func<CancellationToken, Task<string>>? _serviceUrlProvider;
     private readonly string _accountAppleId;
+    private readonly bool _cloudSyncAvailable;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>连续拖动时的静默期：这段时间内的多次改动只推一次云端。</summary>
@@ -133,21 +134,24 @@ public sealed class CalendarSyncService
         SettingsService settings,
         AppleCalendarTransportHandler? transport = null,
         Func<CancellationToken, Task<string>>? serviceUrlProvider = null,
-        string? accountAppleId = null)
+        string? accountAppleId = null,
+        bool cloudSyncAvailable = true)
     {
         _repository = repository;
         _settings = settings;
         _transport = transport;
         _serviceUrlProvider = serviceUrlProvider;
         _accountAppleId = accountAppleId?.Trim() ?? string.Empty;
+        _cloudSyncAvailable = cloudSyncAvailable;
     }
 
     public bool IsConfigured =>
-        _transport is not null
+        _cloudSyncAvailable &&
+        (_transport is not null
             ? !string.IsNullOrWhiteSpace(_accountAppleId)
             : _settings.Current.CalendarSyncEnabled &&
               !string.IsNullOrWhiteSpace(_settings.Current.CalendarAppleId) &&
-              !string.IsNullOrWhiteSpace(_settings.Current.CalendarPasswordCipher);
+              !string.IsNullOrWhiteSpace(_settings.Current.CalendarPasswordCipher));
 
     /// <summary>
     /// 本地是否有日历可用：配了账号，或者同步过、缓存里有日历集合。
