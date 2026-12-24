@@ -222,5 +222,12 @@
                     TextChanged="EditorBox_TextChanged" />
             </Grid>
         </Border>
+
+        <Border
+            x:Name="AttentionPulseLayer"
+            Background="Transparent"
+            CornerRadius="8"
+            IsHitTestVisible="False"
+            Opacity="0" />
     </Grid>
 </Window>

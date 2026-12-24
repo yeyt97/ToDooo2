@@ -69,6 +69,8 @@ public sealed partial class CalendarWindow : UserControl
     private List<CalendarSource> _calendarSources = [];
     private bool _calendarSourcesRefreshing;
     private bool _calendarSourcesDirty;
+    private List<CloudListTabInfo> _todoListFilters = [];
+    private bool _todoListFiltersDirty;
     private bool _filtersFlyoutOpen;
     private CancellationTokenSource? _syncCts;
 
@@ -192,6 +194,7 @@ public sealed partial class CalendarWindow : UserControl
 
         _viewModel.Items.CollectionChanged += OnItemsChanged;
         _viewModel.DataChanged += OnViewModelDataChanged;
+        RefreshTodoListFiltersMenu();
         WireCountdownDrops();
         if (_calendarSync is not null)
         {
@@ -874,12 +877,9 @@ public sealed partial class CalendarWindow : UserControl
             HideCompletedMenuItem.IsChecked = !hideCompleted;
         }
 
-        // 按钮本体只表达「待办是否显示」：显示时用系统强调色（和标题栏其它图标一致），关闭时回到次要色。
         if (CalendarFiltersButton is not null)
         {
-            CalendarFiltersButton.Foreground = showTodos
-                ? (Brush)Application.Current.Resources["AccentBrush"]
-                : (Brush)Application.Current.Resources["TextSecondaryBrush"];
+            CalendarFiltersButton.Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"];
         }
     }
 
@@ -923,6 +923,7 @@ public sealed partial class CalendarWindow : UserControl
         try
         {
             UpdateShowTodosVisuals();
+            SyncTodoListFilterChecks();
             SyncCalendarSourceChecks();
         }
         catch
@@ -941,6 +942,148 @@ public sealed partial class CalendarWindow : UserControl
             _calendarSourcesDirty = false;
             BuildCalendarSourcesMenu();
         }
+
+        if (_todoListFiltersDirty)
+        {
+            _todoListFiltersDirty = false;
+            BuildTodoListFiltersMenu();
+        }
+    }
+
+    private void RefreshTodoListFiltersMenu()
+    {
+        if (TodoListsMenuItem is null || _viewModel is null)
+        {
+            return;
+        }
+
+        var options = _viewModel.AllItems
+            .Where(item => item.CloudListId.Length > 0)
+            .GroupBy(item => item.CloudListId, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var first = group.First();
+                var title = string.IsNullOrWhiteSpace(first.CloudListTitle)
+                    ? "未命名列表"
+                    : first.CloudListTitle;
+                return new CloudListTabInfo(
+                    group.Key,
+                    title,
+                    first.CloudListColor,
+                    first.CloudListRank);
+            })
+            .OrderBy(option => option.Rank)
+            .ThenBy(option => option.Title, StringComparer.CurrentCulture)
+            .ToList();
+        var changed = options.Count != _todoListFilters.Count
+            || options.Zip(_todoListFilters).Any(pair =>
+                pair.First.Id != pair.Second.Id
+                || pair.First.Title != pair.Second.Title
+                || pair.First.Color != pair.Second.Color
+                || pair.First.Rank != pair.Second.Rank);
+        _todoListFilters = options;
+
+        if (!changed)
+        {
+            SyncTodoListFilterChecks();
+            return;
+        }
+
+        if (_filtersFlyoutOpen)
+        {
+            _todoListFiltersDirty = true;
+            return;
+        }
+
+        BuildTodoListFiltersMenu();
+    }
+
+    private void BuildTodoListFiltersMenu()
+    {
+        if (TodoListsMenuItem is null)
+        {
+            return;
+        }
+
+        TodoListsMenuItem.Items.Clear();
+        if (_todoListFilters.Count == 0)
+        {
+            TodoListsMenuItem.Items.Add(new MenuFlyoutItem
+            {
+                Text = "还没有提醒事项列表",
+                IsEnabled = false,
+            });
+            return;
+        }
+
+        var hidden = _settings?.Current.CalendarHiddenTodoListIds ?? [];
+        foreach (var option in _todoListFilters)
+        {
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = option.Title,
+                IsChecked = !hidden.Contains(option.Id, StringComparer.Ordinal),
+                Tag = option.Id,
+                Icon = BuildTodoListColorDot(option.Color),
+            };
+            item.Click += TodoListFilterToggle_Click;
+            TodoListsMenuItem.Items.Add(item);
+        }
+    }
+
+    private void SyncTodoListFilterChecks()
+    {
+        if (TodoListsMenuItem is null)
+        {
+            return;
+        }
+
+        var hidden = _settings?.Current.CalendarHiddenTodoListIds ?? [];
+        foreach (var entry in TodoListsMenuItem.Items)
+        {
+            if (entry is ToggleMenuFlyoutItem { Tag: string listId } item)
+            {
+                item.IsChecked = !hidden.Contains(listId, StringComparer.Ordinal);
+            }
+        }
+    }
+
+    private void TodoListFilterToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleMenuFlyoutItem { Tag: string listId } item || _settings is null)
+        {
+            return;
+        }
+
+        var hidden = _settings.Current.CalendarHiddenTodoListIds ??= new List<string>();
+        hidden.RemoveAll(string.IsNullOrEmpty);
+        if (item.IsChecked)
+        {
+            hidden.RemoveAll(id => string.Equals(id, listId, StringComparison.Ordinal));
+        }
+        else if (!hidden.Contains(listId, StringComparer.Ordinal))
+        {
+            hidden.Add(listId);
+        }
+
+        _settings.Save();
+        SyncTodoListFilterChecks();
+        Refresh();
+    }
+
+    private static PathIcon BuildTodoListColorDot(string? colorHex)
+    {
+        return new PathIcon
+        {
+            Data = new EllipseGeometry
+            {
+                Center = new Windows.Foundation.Point(8, 8),
+                RadiusX = 6,
+                RadiusY = 6,
+            },
+            Foreground = MainWindow.ParseAppleBrush(colorHex)
+                ?? new SolidColorBrush(TodoMarkerColor),
+        };
     }
 
     /// <summary>
@@ -1153,11 +1296,17 @@ public sealed partial class CalendarWindow : UserControl
 
     private bool _refreshQueued;
 
-    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshTodoListFiltersMenu();
         QueueRefreshIfVisible();
+    }
 
-    private void OnViewModelDataChanged(object? sender, EventArgs e) =>
+    private void OnViewModelDataChanged(object? sender, EventArgs e)
+    {
+        RefreshTodoListFiltersMenu();
         QueueRefreshIfVisible();
+    }
 
     private void QueueRefreshIfVisible()
     {
@@ -1236,6 +1385,7 @@ public sealed partial class CalendarWindow : UserControl
 
         ApplyResponsiveMetrics(GetUiScale());
         UpdateViewModeVisuals();
+        RefreshTodoListFiltersMenu();
         if (Root.ActualWidth > 0 && Root.ActualHeight > 0)
         {
             _lastLayoutWidth = Root.ActualWidth;
@@ -1316,8 +1466,15 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         var hideCompleted = _settings?.Current.CalendarHideCompleted == true;
+        var hiddenLists = _settings?.Current.CalendarHiddenTodoListIds ?? [];
         foreach (var item in viewModel.AllItems)
         {
+            if (item.CloudListId.Length > 0 &&
+                hiddenLists.Contains(item.CloudListId, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
             if (item.DueAt is not null && (!hideCompleted || !item.IsDone))
             {
                 entries.Add(new CalendarEntry(item, null));
@@ -1344,6 +1501,8 @@ public sealed partial class CalendarWindow : UserControl
         public bool IsOverdue => !IsDone && DueAt is { } due && due < DateTime.Now;
 
         public int TagIndex => Parent.TagIndex;
+
+        public string? ListColor => Parent.CloudListColor;
 
         public string Title => Subtask?.Title ?? Parent.Title;
 
@@ -2207,6 +2366,7 @@ public sealed partial class CalendarWindow : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        ApplyListAccent(check, entry);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "标记完成");
         check.Tapped += (_, args) => args.Handled = true;
         check.Click += async (_, _) =>
@@ -2242,7 +2402,7 @@ public sealed partial class CalendarWindow : UserControl
             CornerRadius = new CornerRadius(1.5),
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Background = new SolidColorBrush(TodoMarkerColor),
+            Background = ListMarkerBrush(entry),
         };
         Grid.SetColumn(bar, 1);
         content.Children.Add(bar);
@@ -3131,7 +3291,7 @@ public sealed partial class CalendarWindow : UserControl
 
     private UIElement BuildChip(CalendarEntry entry, double scale)
     {
-        // iOS 日历样式：空心圆 + 文字，没有底色；子任务同样处理，只多缩进一点。
+        // 月视图待办使用实心圆点标记，子任务同样处理。
         var grid = new Grid
         {
             ColumnSpacing = Math.Round(GridEventGap * scale),
@@ -3141,17 +3301,17 @@ public sealed partial class CalendarWindow : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // 圆环宽度固定取跨日色条槽位，保证三类条目的正文左缘一致。
-        var ringSize = Math.Max(6, Math.Round(GridEventStripeWidth * scale) + 4);
+        // 圆点宽度固定取跨日色条槽位，保证三类条目的正文左缘一致。
+        var dotSize = Math.Max(6, Math.Round(GridEventStripeWidth * scale) + 4);
         grid.Children.Add(new Border
         {
-            Width = ringSize,
-            Height = ringSize,
-            CornerRadius = new CornerRadius(ringSize / 2),
-            BorderThickness = new Thickness(Math.Max(1, Math.Round(1.1 * scale, 1))),
-            BorderBrush = new SolidColorBrush(TodoMarkerColor),
-            Background = new SolidColorBrush(Colors.Transparent),
+            Width = dotSize,
+            Height = dotSize,
+            CornerRadius = new CornerRadius(dotSize / 2),
+            BorderThickness = new Thickness(0),
+            Background = ListMarkerBrush(entry),
             VerticalAlignment = VerticalAlignment.Center,
+            RenderTransform = new TranslateTransform { Y = 1 },
         });
 
         var title = new TextBlock
@@ -3162,6 +3322,7 @@ public sealed partial class CalendarWindow : UserControl
             TextTrimming = TextTrimming.Clip,
             TextAlignment = TextAlignment.Left,
             HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
             TextDecorations = entry.IsDone ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
         };
@@ -3327,6 +3488,47 @@ public sealed partial class CalendarWindow : UserControl
         });
 
     private static readonly Color TodoMarkerColor = Color.FromArgb(255, 0x8A, 0x8A, 0x92);
+
+    /// <summary>提醒事项的标记色：跟随所属列表颜色，取不到时回退到中性灰。</summary>
+    private static Brush ListMarkerBrush(CalendarEntry entry) =>
+        MainWindow.ParseAppleBrush(entry.ListColor) ?? new SolidColorBrush(TodoMarkerColor);
+
+    private static void ApplyListAccent(CheckBox check, CalendarEntry entry)
+    {
+        var brush = ListMarkerBrush(entry);
+        check.Loaded += (_, _) =>
+        {
+            if (FindTemplatePart(check, "Box") is Border box)
+            {
+                box.BorderBrush = brush;
+            }
+
+            if (FindTemplatePart(check, "Fill") is Border fill)
+            {
+                fill.Background = brush;
+            }
+        };
+    }
+
+    private static FrameworkElement? FindTemplatePart(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is FrameworkElement element && element.Name == name)
+            {
+                return element;
+            }
+
+            if (FindTemplatePart(child, name) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>某天覆盖到的日程（跨日与全天按区间判断）。</summary>
     private IEnumerable<CalendarEvent> EventsForDate(DateTime date) =>

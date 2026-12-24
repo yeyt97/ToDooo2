@@ -69,6 +69,7 @@ public sealed partial class MainWindow
                 if (_openStickyWindows.TryGetValue(note.Id, out var existing))
                 {
                     existing.BringToFrontNoActivate();
+                    existing.PlayAttentionAnimation();
                 }
                 else
                 {

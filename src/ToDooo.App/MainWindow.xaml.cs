@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Numerics;
+using System.Text;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -48,7 +50,6 @@ public sealed partial class MainWindow : Window
     private bool _calendarAnimating;
     private uint _taskbarCreatedMessage;
     private bool _started;
-    private bool _positioned;
     private bool _exiting;
     private bool _dragging;
     private bool _suppressAddCommit;
@@ -59,6 +60,9 @@ public sealed partial class MainWindow : Window
     private bool _dragMovePending;
     private NativeMethods.POINT _dragPendingCursor;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragMoveTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _displayChangeTimer;
+    private int _displayChangePassesRemaining;
+    private int _observedDpi;
     private readonly List<(IntPtr Hwnd, int OffsetX, int OffsetY)> _attachedFollowers = new();
 
     public MainWindow(TodoRepository repository, SettingsService settings, Notifier notifier,
@@ -68,7 +72,10 @@ public sealed partial class MainWindow : Window
         _settings = settings;
         _notifier = notifier;
         _calendarSync = calendarSync;
-        ViewModel = new MainViewModel(repository);
+        ViewModel = new MainViewModel(repository, action =>
+        {
+            _dispatcher.TryEnqueue(() => action());
+        });
 
         InitializeComponent();
         ThemePalette.ApplyTextControlPalette(Root.Resources);
@@ -85,6 +92,7 @@ public sealed partial class MainWindow : Window
 
         ConfigureWindow();
         ConfigureAppleList();
+        BuildSmartViewChips();
         UpdateFilterVisuals();
 
         // 列表/滚动区会先把按下事件标记为已处理，贴边缩放要能看见这些被吞掉的事件。
@@ -167,6 +175,7 @@ public sealed partial class MainWindow : Window
         _backgroundStart = background;
         InstallSubclass();
         PositionWindow();
+        _observedDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
         ApplyCornerMask();
         if (background)
         {
@@ -189,7 +198,6 @@ public sealed partial class MainWindow : Window
         _reminder.Start();
         ScheduleUpdateCheck();
         ScheduleCalendarRefresh();
-        ConfigureBackupTimer();
 
         Closed += (_, _) => _cliServer?.Dispose();
     }
@@ -327,8 +335,8 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口若已经落在所有显示器之外（或几乎没有可见部分），挪回主屏并居中。
-    /// 判断依据是工作区交集面积：远程连接断开、副屏拔掉都属于这种情况。
+    /// 切换显示器或分辨率变化后，把窗口收进最近的显示器工作区：完全在屏外就居中回来，
+    /// 只是超出工作区（尺寸过大或部分越界）就直接夹取，不用等用户拖动一次才恢复。
     /// </summary>
     private void EnsureOnVisibleDisplay()
     {
@@ -338,25 +346,181 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (IsRectVisibleOnAnyDisplay(rect))
+        if (_dockEdge != EdgeDock.None || _dragging || _resizeHit != 0 ||
+            WindowDragHelper.IsTouchDragActive(_hwnd))
         {
             return;
         }
 
+        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        var scale = dpi / 96.0;
+        var desired = PhysicalWindowSize(dpi);
+        var minWidth = (int)Math.Round(360 * scale);
+        var minHeight = (int)Math.Round(360 * scale);
+        var desiredWidth = Math.Max(minWidth, desired.Width);
+        var desiredHeight = Math.Max(minHeight, desired.Height);
         var width = rect.Right - rect.Left;
         var height = rect.Bottom - rect.Top;
-        var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var x = area.X + Math.Max(0, (area.Width - width) / 2);
-        var y = area.Y + Math.Max(0, (area.Height - height) / 2);
+        var area = DisplayArea.GetFromPoint(
+            new PointInt32(rect.Left + width / 2, rect.Top + height / 2),
+            DisplayAreaFallback.Nearest).WorkArea;
+
+        var fitWidth = Math.Min(desiredWidth, Math.Max(1, area.Width));
+        var fitHeight = Math.Min(desiredHeight, Math.Max(1, area.Height));
+        int x;
+        int y;
+        if (IsRectVisibleOnAnyDisplay(rect))
+        {
+            x = Math.Clamp(rect.Left, area.X, area.X + Math.Max(0, area.Width - fitWidth));
+            y = Math.Clamp(rect.Top, area.Y, area.Y + Math.Max(0, area.Height - fitHeight));
+        }
+        else
+        {
+            x = area.X + Math.Max(0, (area.Width - fitWidth) / 2);
+            y = area.Y + Math.Max(0, (area.Height - fitHeight) / 2);
+        }
+
+        if (x == rect.Left && y == rect.Top && fitWidth == width && fitHeight == height)
+        {
+            return;
+        }
 
         NativeMethods.SetWindowPos(
-            _hwnd, IntPtr.Zero, x, y, width, height,
+            _hwnd, IntPtr.Zero, x, y, fitWidth, fitHeight,
             NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
 
-        // 位置变了，保存的坐标也要跟上，避免下次启动又回到屏幕外。
-        _settings.Current.WindowX = x;
-        _settings.Current.WindowY = y;
-        _settings.Save();
+        // 位置/尺寸变了，保存的值也要跟上，避免下次启动又回到旧显示器尺寸。
+        SavePosition(updateLogicalSize: false);
+    }
+
+    private static bool SameRect(NativeMethods.RECT a, NativeMethods.RECT b) =>
+        a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
+
+    private (int Width, int Height) PhysicalWindowSize(int dpi)
+    {
+        var logicalWidth = _settings.Current.WindowLogicalWidth > 0
+            ? _settings.Current.WindowLogicalWidth
+            : DefaultLogicalWidth;
+        var logicalHeight = _settings.Current.WindowLogicalHeight > 0
+            ? _settings.Current.WindowLogicalHeight
+            : DefaultLogicalHeight;
+        return (
+            Math.Max(1, (int)Math.Round(logicalWidth * dpi / 96.0)),
+            Math.Max(1, (int)Math.Round(logicalHeight * dpi / 96.0)));
+    }
+
+    private static NativeMethods.RECT KeepCenterResize(
+        NativeMethods.RECT rect, int width, int height)
+    {
+        var left = rect.Left + (rect.Right - rect.Left - width) / 2;
+        var top = rect.Top + (rect.Bottom - rect.Top - height) / 2;
+        return new NativeMethods.RECT
+        {
+            Left = left,
+            Top = top,
+            Right = left + width,
+            Bottom = top + height,
+        };
+    }
+
+    /// <summary>按目标显示器工作区裁剪窗口矩形：尺寸不超出工作区，位置夹回可见范围。</summary>
+    private static NativeMethods.RECT FitRectToWorkArea(NativeMethods.RECT rect, int minWidth, int minHeight)
+    {
+        var width = Math.Max(1, rect.Right - rect.Left);
+        var height = Math.Max(1, rect.Bottom - rect.Top);
+        var area = DisplayArea.GetFromPoint(
+            new PointInt32(rect.Left + width / 2, rect.Top + height / 2),
+            DisplayAreaFallback.Nearest).WorkArea;
+        var maxWidth = Math.Max(1, area.Width);
+        var maxHeight = Math.Max(1, area.Height);
+        var fitWidth = Math.Clamp(width, Math.Min(Math.Max(1, minWidth), maxWidth), maxWidth);
+        var fitHeight = Math.Clamp(height, Math.Min(Math.Max(1, minHeight), maxHeight), maxHeight);
+        var left = Math.Clamp(rect.Left, area.X, area.X + Math.Max(0, area.Width - fitWidth));
+        var top = Math.Clamp(rect.Top, area.Y, area.Y + Math.Max(0, area.Height - fitHeight));
+        return new NativeMethods.RECT
+        {
+            Left = left,
+            Top = top,
+            Right = left + fitWidth,
+            Bottom = top + fitHeight,
+        };
+    }
+
+    /// <summary>
+    /// RDP 动态改分辨率时，WM_DISPLAYCHANGE 可能早于系统更新显示器工作区；
+    /// 立即适配一次后再隔一小段时间复核几次，免得第一次拿到的仍是旧分辨率。
+    /// </summary>
+    private void ScheduleDisplayChangeAdaptation()
+    {
+        AdaptMainWindowToDisplay();
+        _calendarHostWindow?.AdaptToDisplayChange();
+
+        _displayChangePassesRemaining = 3;
+        if (_displayChangeTimer is null)
+        {
+            _displayChangeTimer = _dispatcher.CreateTimer();
+            _displayChangeTimer.Interval = TimeSpan.FromMilliseconds(180);
+            _displayChangeTimer.IsRepeating = true;
+            _displayChangeTimer.Tick += DisplayChangeTimer_Tick;
+        }
+
+        _displayChangeTimer.Stop();
+        _displayChangeTimer.Start();
+    }
+
+    private void DisplayChangeTimer_Tick(
+        Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        AdaptMainWindowToDisplay();
+        _calendarHostWindow?.AdaptToDisplayChange();
+        if (--_displayChangePassesRemaining <= 0)
+        {
+            sender.Stop();
+        }
+    }
+
+    /// <summary>显示器增减、RDP 分辨率变化后适配主窗，不要求用户先拖动一次。</summary>
+    private void AdaptMainWindowToDisplay()
+    {
+        if (_hwnd == IntPtr.Zero || NativeMethods.IsIconic(_hwnd))
+        {
+            return;
+        }
+
+        if (_dockEdge != EdgeDock.None)
+        {
+            OnDpiChanged();
+            return;
+        }
+
+        if (_dragging || _resizeHit != 0 || WindowDragHelper.IsTouchDragActive(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        {
+            return;
+        }
+
+        var currentDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (currentDpi <= 0)
+        {
+            return;
+        }
+
+        // 始终从用户选定的逻辑尺寸重算；不拿上一次被工作区夹过的物理尺寸当基线。
+        var size = PhysicalWindowSize(currentDpi);
+        var target = KeepCenterResize(rect, size.Width, size.Height);
+        var minSize = (int)Math.Round(360 * currentDpi / 96.0);
+        var fitted = FitRectToWorkArea(target, minSize, minSize);
+        _observedDpi = currentDpi;
+        if (SameRect(fitted, rect))
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, fitted.Left, fitted.Top,
+            fitted.Right - fitted.Left, fitted.Bottom - fitted.Top,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        SavePosition(updateLogicalSize: false);
     }
 
     /// <summary>
@@ -432,7 +596,7 @@ public sealed partial class MainWindow : Window
     private void ConfigureWindow()
     {
 #if DEBUG
-        MainTitleText.Text = "ToDooo 测试版";
+        MainTitleText.Text = "ToDooo2";
 #endif
         _appWindow.Title = MainTitleText.Text;
         _appWindow.IsShownInSwitchers = false;
@@ -564,34 +728,65 @@ public sealed partial class MainWindow : Window
 
     private void PositionWindow()
     {
-        // 尺寸按物理像素存；从没保存过（0）时用默认逻辑尺寸乘当前 DPI 换算一次。
-        var scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
-        var width = _settings.Current.WindowWidth > 0
-            ? _settings.Current.WindowWidth
-            : (int)Math.Round(DefaultLogicalWidth * scale);
-        var height = _settings.Current.WindowHeight > 0
-            ? _settings.Current.WindowHeight
-            : (int)Math.Round(DefaultLogicalHeight * scale);
+        var currentDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        var scale = currentDpi / 96.0;
+        int logicalWidth;
+        int logicalHeight;
+        if (_settings.Current.WindowLogicalWidth > 0 && _settings.Current.WindowLogicalHeight > 0)
+        {
+            logicalWidth = _settings.Current.WindowLogicalWidth;
+            logicalHeight = _settings.Current.WindowLogicalHeight;
+        }
+        else if (_settings.Current.WindowWidth > 0 && _settings.Current.WindowHeight > 0)
+        {
+            // 旧版只存了物理像素；迁移时换算成逻辑尺寸，之后跨屏不再被临时夹取结果污染。
+            var savedDpi = _settings.Current.WindowDpi;
+            if (savedDpi > 0)
+            {
+                logicalWidth = Math.Max(1, (int)Math.Round(_settings.Current.WindowWidth * 96.0 / savedDpi));
+                logicalHeight = Math.Max(1, (int)Math.Round(_settings.Current.WindowHeight * 96.0 / savedDpi));
+            }
+            else
+            {
+                logicalWidth = _settings.Current.WindowWidth;
+                logicalHeight = _settings.Current.WindowHeight;
+            }
+        }
+        else
+        {
+            logicalWidth = DefaultLogicalWidth;
+            logicalHeight = DefaultLogicalHeight;
+        }
+
+        _settings.Current.WindowLogicalWidth = logicalWidth;
+        _settings.Current.WindowLogicalHeight = logicalHeight;
+        var width = (int)Math.Round(logicalWidth * scale);
+        var height = (int)Math.Round(logicalHeight * scale);
 
         var fallback = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         var x = _settings.Current.WindowX ?? fallback.X + fallback.Width - width - (int)(24 * scale);
         var y = _settings.Current.WindowY ?? fallback.Y + fallback.Height - height - (int)(28 * scale);
 
-        // 按保存位置所在的显示器夹取：放到副屏的小组件重启后不会被拉回主屏；
-        // 若副屏已拔掉或分辨率/DPI 变化，自动夹取到最近可用显示器的可见工作区内。
-        var area = DisplayArea.GetFromPoint(new PointInt32(x + width / 2, y + height / 2), DisplayAreaFallback.Nearest).WorkArea;
-        width = Math.Min(width, area.Width);
-        height = Math.Min(height, area.Height);
-        x = Math.Clamp(x, area.X, area.X + Math.Max(0, area.Width - width));
-        y = Math.Clamp(y, area.Y, area.Y + Math.Max(0, area.Height - height));
-
         NativeMethods.SetWindowPos(
             _hwnd, IntPtr.Zero, x, y, width, height,
             NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
 
-        // 尺寸是物理像素，落到另一块不同缩放的屏也保持像素大小，无需再按 DPI 重算。
-
-        _positioned = true;
+        // 落到保存位置时如果跨了 DPI，系统建议矩形会把窗口按目标屏缩放；
+        // 读回最终矩形再夹进目标屏工作区：放到副屏的小组件不会被拉回主屏，
+        // 副屏已拔掉或分辨率/DPI 变化时也不会停在屏外或比工作区还大。
+        if (NativeMethods.GetWindowRect(_hwnd, out var placed))
+        {
+            var placedDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+            var minSize = (int)Math.Round(360 * placedDpi / 96.0);
+            var fitted = FitRectToWorkArea(placed, minSize, minSize);
+            if (!SameRect(fitted, placed))
+            {
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, fitted.Left, fitted.Top,
+                    fitted.Right - fitted.Left, fitted.Bottom - fitted.Top,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+        }
     }
 
     private void ApplyCornerMask()
@@ -608,7 +803,7 @@ public sealed partial class MainWindow : Window
             _hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
     }
 
-    private void SavePosition()
+    private void SavePosition(bool updateLogicalSize = true)
     {
         if (!_started || NativeMethods.IsIconic(_hwnd))
         {
@@ -622,14 +817,28 @@ public sealed partial class MainWindow : Window
 
         _settings.Current.WindowY = rect.Top;
         _settings.Current.WindowX = rect.Left;
-        // 尺寸按物理像素存：改系统缩放后窗口的像素大小不变，
-        // 若换算成逻辑像素再按新 DPI 还原，重启就会跟着缩放一起变大。
+        // 尺寸按物理像素存，同时记下保存时的 DPI：重启时落在不同缩放的显示器上才能正确换算。
         _settings.Current.WindowWidth = Math.Max(1, rect.Right - rect.Left);
         _settings.Current.WindowHeight = Math.Max(1, rect.Bottom - rect.Top);
+        var dpi = NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi > 0)
+        {
+            _settings.Current.WindowDpi = (int)dpi;
+            if (updateLogicalSize ||
+                _settings.Current.WindowLogicalWidth <= 0 ||
+                _settings.Current.WindowLogicalHeight <= 0)
+            {
+                _settings.Current.WindowLogicalWidth = Math.Max(
+                    1, (int)Math.Round((rect.Right - rect.Left) * 96.0 / dpi));
+                _settings.Current.WindowLogicalHeight = Math.Max(
+                    1, (int)Math.Round((rect.Bottom - rect.Top) * 96.0 / dpi));
+            }
+        }
+
         _settings.Save();
     }
 
-    /// <summary>DPI 变化（跨屏、改缩放）已在消息里处理完尺寸，这里把依赖物理像素的状态同步过去。</summary>
+    /// <summary>DPI 变化（跨屏、改缩放）后的收尾：重算贴边状态、收进工作区并保存。</summary>
     private void OnDpiChanged()
     {
         if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
@@ -640,8 +849,11 @@ public sealed partial class MainWindow : Window
         if (_dockEdge != EdgeDock.None)
         {
             // 收边窗口是屏幕外的整宽薄条：按新 DPI 的尺寸重算展开矩形，再贴回原来的边。
-            var width = rect.Right - rect.Left;
-            var height = rect.Bottom - rect.Top;
+            var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+            var ratio = _observedDpi > 0 ? (double)dpi / _observedDpi : 1;
+            var width = Math.Max(1, (int)Math.Round((rect.Right - rect.Left) * ratio));
+            var height = Math.Max(1, (int)Math.Round((rect.Bottom - rect.Top) * ratio));
+            _observedDpi = dpi;
             var area = DisplayArea.GetFromPoint(
                 new PointInt32(rect.Left + width / 2, rect.Top + Math.Min(20, height / 2)),
                 DisplayAreaFallback.Nearest).WorkArea;
@@ -684,10 +896,29 @@ public sealed partial class MainWindow : Window
             _resizeStartRect = rect;
             _resizeStartCursor = resizeCursor;
         }
+        else if (!WindowDragHelper.IsTouchDragActive(_hwnd))
+        {
+            // 按保存的逻辑尺寸恢复到目标 DPI，再夹进目标屏工作区。
+            var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+            var scale = dpi / 96.0;
+            var size = PhysicalWindowSize(dpi);
+            _observedDpi = dpi;
+            var minSize = (int)Math.Round(360 * scale);
+            var fitted = FitRectToWorkArea(
+                KeepCenterResize(rect, size.Width, size.Height), minSize, minSize);
+            if (!SameRect(fitted, rect))
+            {
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, fitted.Left, fitted.Top,
+                    fitted.Right - fitted.Left, fitted.Bottom - fitted.Top,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                rect = fitted;
+            }
+        }
 
         if (!_dragging && _resizeHit == 0)
         {
-            SavePosition();
+            SavePosition(updateLogicalSize: false);
         }
     }
 
@@ -889,12 +1120,43 @@ public sealed partial class MainWindow : Window
             OnSettingsChanged,
             _calendarSync,
             ExitApp,
-            runBackup: RunBackupNowAsync,
-            todoLists: GetTodoListOptions());
+            todoLists: GetTodoListOptions(),
+            icloud: AppleRepository.Service,
+            switchAccount: RestartForAccountSwitch);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.ShowOver(_appWindow);
         TopmostDialogIfDocked(_settingsWindow);
         return _settingsWindow;
+    }
+
+    /// <summary>
+    /// 切换 iCloud 账号：退出登录后等当前进程释放单实例，再重新拉起应用进入登录页。
+    /// </summary>
+    private void RestartForAccountSwitch()
+    {
+        var exePath = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            var script =
+                $"Start-Sleep -Milliseconds 900; Start-Process -FilePath '{exePath.Replace("'", "''")}'";
+            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            try
+            {
+                Process.Start(new ProcessStartInfo("powershell.exe")
+                {
+                    Arguments = $"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded}",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                });
+            }
+            catch (Exception exception)
+            {
+                App.LogException(exception);
+            }
+        }
+
+        ExitApp();
     }
 
     /// <summary>
@@ -977,7 +1239,6 @@ public sealed partial class MainWindow : Window
         RefreshSecondaryTrays();
         // 关了同步开关之后托盘不该还挂着角标。
         UpdateTraySyncAttention();
-        ConfigureBackupTimer();
         ApplyAppearance();
         ApplyGlobalHotkey();
         var autoFoldCompletedSubtasks = _settings.Current.AutoFoldCompletedSubtasks;
@@ -1019,7 +1280,6 @@ public sealed partial class MainWindow : Window
         }
 
         _exiting = true;
-        _backupTimer?.Stop();
         WindowCloak.Cancel(_hwnd, reveal: false);
         _calendarAnimating = false;
         _calendarHostWindow?.ForceClose();
@@ -1178,28 +1438,48 @@ public sealed partial class MainWindow : Window
 
             case NativeMethods.WM_DPICHANGED:
             {
-                // 保持像素大小不变：系统建议矩形是按新 DPI 等比放大后的尺寸，
-                // 照单全收会让窗口在屏幕上明显变大。这里沿用原来的物理宽高，只把位置收回到屏幕内。
-                if (_positioned && _dockEdge == EdgeDock.None && !_dragging && _resizeHit == 0 &&
-                    NativeMethods.GetWindowRect(_hwnd, out var current))
+                var newDpi = (int)(wParam.ToInt64() & 0xFFFF);
+                var scale = newDpi / 96.0;
+                var previousDpi = _observedDpi;
+                var ratio = previousDpi > 0 ? (double)newDpi / previousDpi : 1;
+                _observedDpi = newDpi;
+                if (NativeMethods.GetWindowRect(_hwnd, out var current))
                 {
-                    var suggested = System.Runtime.InteropServices.Marshal
-                        .PtrToStructure<NativeMethods.RECT>(lParam);
-                    var width = current.Right - current.Left;
-                    var height = current.Bottom - current.Top;
-                    NativeMethods.SetWindowPos(
-                        _hwnd, IntPtr.Zero, suggested.Left, suggested.Top, width, height,
-                        NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                    var size = PhysicalWindowSize(newDpi);
+                    if (_dockEdge == EdgeDock.None)
+                    {
+                        // Windows 的建议矩形在 RDP 动态分辨率下可能沿用旧物理尺寸；
+                        // 这里始终按用户逻辑尺寸重算，避免切回低 DPI 后窗口变成双倍大小。
+                        var minSize = (int)Math.Round(360 * scale);
+                        var target = FitRectToWorkArea(
+                            KeepCenterResize(current, size.Width, size.Height), minSize, minSize);
+                        NativeMethods.SetWindowPos(
+                            _hwnd, IntPtr.Zero, target.Left, target.Top,
+                            target.Right - target.Left, target.Bottom - target.Top,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                    }
+                    else
+                    {
+                        // 贴边窗口的坐标由 OnDpiChanged 重算停靠矩形；这里先把物理尺寸同步到新 DPI。
+                        var width = Math.Max(1, (int)Math.Round((current.Right - current.Left) * ratio));
+                        var height = Math.Max(1, (int)Math.Round((current.Bottom - current.Top) * ratio));
+                        NativeMethods.SetWindowPos(
+                            _hwnd, IntPtr.Zero, current.Left, current.Top, width, height,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                    }
                 }
 
-                _dispatcher.TryEnqueue(OnDpiChanged);
+                _dispatcher.TryEnqueue(() =>
+                {
+                    OnDpiChanged();
+                    ScheduleDisplayChangeAdaptation();
+                });
                 break;
             }
 
             case NativeMethods.WM_DISPLAYCHANGE:
-                // 显示器增减（远程桌面接管/断开、插拔外接屏）后，窗口可能落在已消失的屏上。
-                // 等系统排完布局再判断一次，不在任何屏幕上就拉回主屏。
-                _dispatcher.TryEnqueue(EnsureOnVisibleDisplay);
+                // RDP 动态分辨率会晚一点才反映到工作区，交给延迟复核。
+                _dispatcher.TryEnqueue(ScheduleDisplayChangeAdaptation);
                 break;
 
             case NativeMethods.WM_SETTINGCHANGE:
@@ -1294,6 +1574,7 @@ public sealed partial class MainWindow : Window
     {
         if (WindowDragHelper.TryEndTouchDrag(_hwnd, e))
         {
+            AdaptAfterDragIfDpiChanged();
             return;
         }
 
@@ -1304,6 +1585,7 @@ public sealed partial class MainWindow : Window
 
         _dragging = false;
         FlushPendingMouseDrag();
+        AdaptAfterDragIfDpiChanged();
         _attachedFollowers.Clear();
         ((UIElement)sender).ReleasePointerCapture(e.Pointer);
         SavePosition();
@@ -1328,8 +1610,23 @@ public sealed partial class MainWindow : Window
         }
 
         _dragging = false;
+        AdaptAfterDragIfDpiChanged();
         _attachedFollowers.Clear();
         SavePosition();
+    }
+
+    private void AdaptAfterDragIfDpiChanged()
+    {
+        if (_hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi > 0 && _observedDpi > 0 && dpi != _observedDpi)
+        {
+            AdaptMainWindowToDisplay();
+        }
     }
 
     private void ClearDragTopmost()

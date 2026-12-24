@@ -32,7 +32,7 @@ public sealed partial class MainWindow : Window
     private static string TrayTooltip(string label)
     {
 #if DEBUG
-        return $"ToDooo 测试版 · {label}";
+        return $"ToDooo2 · {label}";
 #else
         return $"ToDooo · {label}";
 #endif
@@ -576,7 +576,7 @@ public sealed partial class MainWindow : Window
             {
                 UpdatePillText.Text = "重试";
                 UpdatePillButton.IsEnabled = true;
-                var pageUrl = $"https://github.com/yeyt97/ToDooo/releases/tag/v{version}";
+                var pageUrl = $"https://github.com/yeyt97/ToDooo2/releases/tag/v{version}";
                 var confirm = new ContentDialog
                 {
                     XamlRoot = Root.XamlRoot,

@@ -51,6 +51,37 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void QueueAdd_StaysHiddenUntilCommitted()
+    {
+        var item = new TodoItem { Title = "等待同步" };
+
+        Assert.True(_viewModel.QueueAddItem(item));
+        Assert.True(item.Id > 0);
+        Assert.Empty(_viewModel.Items);
+        Assert.Equal(0, _viewModel.AllCount);
+
+        _viewModel.CommitQueuedItem(item);
+
+        Assert.Single(_viewModel.Items);
+        Assert.Equal("等待同步", _viewModel.Items[0].Title);
+        Assert.Equal(1, _viewModel.AllCount);
+    }
+
+    [Fact]
+    public void QueueAdd_PersistsOnceWhenCommitted()
+    {
+        var item = new TodoItem { Title = "只保存一次" };
+        Assert.True(_viewModel.QueueAddItem(item));
+        _viewModel.CommitQueuedItem(item);
+
+        var reloaded = new MainViewModel(new TodoRepository(_dbPath));
+        reloaded.Load();
+
+        Assert.Single(reloaded.Items);
+        Assert.Equal("只保存一次", reloaded.Items[0].Title);
+    }
+
+    [Fact]
     public void Search_FiltersByTitle()
     {
         _viewModel.Add("买牛奶");
@@ -61,6 +92,23 @@ public sealed class TodoViewModelTests : IDisposable
         Assert.Single(_viewModel.Items);
         Assert.Equal("买牛奶", _viewModel.Items[0].Title);
         Assert.Equal("没有找到匹配的待办", _viewModel.EmptyTitle);
+    }
+
+    [Fact]
+    public void Search_Empty_HidesNewTodoActions()
+    {
+        _viewModel.Add("买牛奶");
+        _viewModel.SetSearch("不存在的关键词");
+
+        Assert.True(_viewModel.IsEmpty);
+        Assert.Equal(MainViewModel.EmptyReason.Search, _viewModel.EmptyState);
+        Assert.False(_viewModel.ShowFloatingAdd);
+        Assert.False(_viewModel.ShowEmptyAction);
+        Assert.Equal("清空搜索", _viewModel.EmptyActionText);
+
+        _viewModel.SetSearch(string.Empty);
+
+        Assert.True(_viewModel.ShowEmptyAction);
     }
 
     [Fact]
@@ -200,6 +248,47 @@ public sealed class TodoViewModelTests : IDisposable
         Assert.Equal("一", removed[0].Title);
         Assert.Single(_viewModel.AllItems);
         Assert.Equal(0, _viewModel.DoneCount);
+    }
+
+    [Fact]
+    public void CompletingHiddenItem_DelaysRemovalByThreeSeconds()
+    {
+        var scheduler = new ManualRemovalScheduler();
+        var viewModel = new MainViewModel(_repository, scheduleRemoval: scheduler.Schedule);
+        viewModel.Load();
+        viewModel.SetHideCompleted(true);
+        viewModel.Add("完成后稍后消失");
+        var item = viewModel.Items.Single();
+
+        viewModel.SetDone(item, true);
+
+        Assert.True(item.IsDone);
+        Assert.Contains(item, viewModel.Items);
+        Assert.Equal(TimeSpan.FromSeconds(3), scheduler.LastDelay);
+        Assert.False(scheduler.Fired);
+
+        scheduler.FirePending();
+
+        Assert.DoesNotContain(item, viewModel.Items);
+        Assert.True(viewModel.IsEmpty);
+    }
+
+    [Fact]
+    public void UncheckingDuringCompletionDelay_CancelsRemoval()
+    {
+        var scheduler = new ManualRemovalScheduler();
+        var viewModel = new MainViewModel(_repository, scheduleRemoval: scheduler.Schedule);
+        viewModel.Load();
+        viewModel.SetHideCompleted(true);
+        viewModel.Add("取消勾选保留");
+        var item = viewModel.Items.Single();
+
+        viewModel.SetDone(item, true);
+        viewModel.SetDone(item, false);
+        scheduler.FirePending();
+
+        Assert.False(item.IsDone);
+        Assert.Contains(item, viewModel.Items);
     }
 
     [Fact]
@@ -1055,5 +1144,48 @@ internal sealed class ListMoveRepository(string databasePath) : TodoRepository(d
     {
         Moves.Add((item.Id, targetListId));
         return true;
+    }
+}
+
+internal sealed class ManualRemovalScheduler
+{
+    private readonly List<Entry> _entries = new();
+
+    public TimeSpan? LastDelay { get; private set; }
+
+    public bool Fired { get; private set; }
+
+    public IDisposable Schedule(TimeSpan delay, Action action)
+    {
+        LastDelay = delay;
+        var entry = new Entry(action);
+        _entries.Add(entry);
+        return new Registration(entry);
+    }
+
+    public void FirePending()
+    {
+        var pending = _entries.ToArray();
+        _entries.Clear();
+        foreach (var entry in pending)
+        {
+            if (!entry.Cancelled)
+            {
+                Fired = true;
+                entry.Action();
+            }
+        }
+    }
+
+    private sealed class Entry(Action action)
+    {
+        public Action Action { get; } = action;
+
+        public bool Cancelled { get; set; }
+    }
+
+    private sealed class Registration(Entry entry) : IDisposable
+    {
+        public void Dispose() => entry.Cancelled = true;
     }
 }

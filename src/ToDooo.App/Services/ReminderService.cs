@@ -9,7 +9,6 @@ public sealed class ReminderService : IDisposable
     private readonly Notifier _notifier;
     private readonly DispatcherQueue _dispatcher;
     private DispatcherQueueTimer? _timer;
-    private bool _firstTick = true;
     private DateTime _lastDate = DateTime.Today;
 
     public ReminderService(TodoRepository repository, Notifier notifier, DispatcherQueue dispatcher)
@@ -56,7 +55,6 @@ public sealed class ReminderService : IDisposable
             DayChanged?.Invoke();
         }
 
-        var missed = new List<string>();
         foreach (var item in Source())
         {
             item.RaiseDerived();
@@ -77,17 +75,12 @@ public sealed class ReminderService : IDisposable
                 item.DueNotified = true;
                 _repository.Update(item);
 
-                // 超过一小时才发现的到期项不逐条弹，攒起来在开机后汇总一条。
                 if ((now - due).TotalHours <= 1)
                 {
                     var status = now < due
                         ? $"{Math.Ceiling((due - now).TotalMinutes)} 分钟后到期 · {due:M月d日 HH:mm}"
                         : $"已到期 · {due:M月d日 HH:mm}";
                     _notifier.Show(item.Title, status, item.Id);
-                }
-                else
-                {
-                    missed.Add(item.Title);
                 }
             }
 
@@ -116,27 +109,7 @@ public sealed class ReminderService : IDisposable
                         : $"已到期 · {subDue:M月d日 HH:mm}";
                     _notifier.Show(subtask.Title, $"{item.Title} · {status}", item.Id, subtask.Id);
                 }
-                else
-                {
-                    missed.Add($"{item.Title} › {subtask.Title}");
-                }
             }
         }
-
-        if (_firstTick && missed.Count > 0)
-        {
-            var titles = string.Join("、", missed.Take(3));
-            var suffix = missed.Count > 3 ? $" 等 {missed.Count} 条" : string.Empty;
-            if (missed.Count == 1)
-            {
-                _notifier.Show(missed[0], "已到期");
-            }
-            else
-            {
-                _notifier.Show($"{missed.Count} 条待办已到期", $"{titles}{suffix}");
-            }
-        }
-
-        _firstTick = false;
     }
 }

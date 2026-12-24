@@ -1,4 +1,4 @@
-# 发包规则（ToDooo）
+# 发包规则（ToDooo2）
 
 每次发版按这个清单走，**不要跳步**。历史上漏过一次 release 正文、一次安装包里缺 `td.exe`，都是因为跳步。
 
@@ -26,7 +26,7 @@
 ```powershell
 pwsh -NoProfile -File scripts/release.ps1 -Version 1.12.0
 ```
-它会：改 `ToDooo.csproj` + `app.manifest` 版本 → 生成 `RELEASE_NOTES.md` → `dotnet test` → 发布主程序 → 发布 `cli/td.exe`（单文件自包含） → 打 ZIP + SHA256 → 编译安装包。
+它会：改 `ToDooo.csproj` + `app.manifest` 版本 → 生成 `RELEASE_NOTES.md` → `dotnet test` → 发布 x64 与 ARM64 主程序 → 分别发布 `cli/td.exe` → 打两个 ZIP + SHA256 → 编译 x64 与 ARM64 安装包。
 - 别加 `-SkipTests`。
 - 本机没装 Inno Setup 时 `[7/7]` 会跳过，正常，CI 上会出安装包。
 
@@ -40,20 +40,20 @@ git push github main --tags
 
 ## 5. 推送后必须盯 CI（最容易漏的一步）
 ```powershell
-gh -R yeyt97/ToDooo run list --limit 1
-gh -R yeyt97/ToDooo run view <run-id> --json jobs --jq '.jobs[].steps[] | "\(.name): \(.status)/\(.conclusion)"'
+gh -R yeyt97/ToDooo2 run list --limit 1
+gh -R yeyt97/ToDooo2 run view <run-id> --json jobs --jq '.jobs[].steps[] | "\(.name): \(.status)/\(.conclusion)"'
 ```
 等 `Build installer` 和 `Run softprops/action-gh-release` 变绿，然后**核对**：
 
 ```powershell
-gh -R yeyt97/ToDooo release view v1.12.0 --json assets,body --jq '.assets[].name', '"---"', '.body'
+gh -R yeyt97/ToDooo2 release view v2.0.0 --json assets,body --jq '.assets[].name', '"---"', '.body'
 ```
 
 四项都要对：
 1. Release 存在（只有 tag 不算发布成功）。
-2. 资产齐：`*-win-x64.zip`、`*-win-x64.zip.sha256`、`*-setup.exe`、`*-setup.exe.sha256`、`SHA256SUMS.txt`。
+2. 资产齐：`*-win-x64.zip`、`*-win-arm64.zip`、`*-setup.exe`、`*-arm64-setup.exe`、各自 `.sha256`、`SHA256SUMS.txt`。
 3. **正文不为空**，和 `CHANGELOG.md` 那一节一致。
-4. ZIP 里含 `ToDooo/cli/td.exe` 和 `ToDooo/skills/todooo/SKILL.md`。
+4. 两个 ZIP 里都含 `ToDooo/cli/td.exe` 和 `ToDooo/skills/todooo/SKILL.md`。
 
 ## 6. 收尾
 - 告诉用户版本号、资产大小、SHA256、Release 链接。

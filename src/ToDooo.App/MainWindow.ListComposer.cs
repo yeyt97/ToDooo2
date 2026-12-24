@@ -16,6 +16,25 @@ public sealed partial class MainWindow
     private TodoItem? _listAddHost;
     private TextBox? _listAddBox;
     private TextBox? _tabAddBox;
+    private enum TabComposerPhase
+    {
+        Closed,
+        Opening,
+        Editing,
+        Collapsing,
+        Syncing,
+        Success,
+        Closing,
+    }
+
+    private enum TabComposerMotion
+    {
+        None,
+        Opening,
+        Closing,
+        Submitting,
+    }
+
     private readonly Stopwatch _tabComposerClock = new();
     private double _tabComposerElapsedSeconds;
     private double _tabComposerLastFrameSeconds;
@@ -24,14 +43,22 @@ public sealed partial class MainWindow
     private double _tabComposerToWidth;
     private double _tabComposerFromRadius;
     private double _tabComposerToRadius;
-    private Color _tabComposerFromColor;
-    private Color _tabComposerToColor;
+    private double _tabComposerFromButtonSize;
+    private double _tabComposerToButtonSize;
     private double _tabComposerFromContentOpacity;
     private double _tabComposerFromPlusOpacity;
     private double _tabComposerFromCheckOpacity;
-    private bool _tabComposerOpening;
     private bool _tabComposerFocusRequested;
     private bool _tabComposerRenderHooked;
+    private TabComposerPhase _tabComposerPhase = TabComposerPhase.Closed;
+    private TabComposerMotion _tabComposerMotion = TabComposerMotion.None;
+    private TodoItem? _tabAddPendingItem;
+    private bool _tabAddSyncFinished;
+    private bool _tabAddSyncFailed;
+    private DateTime _tabAddSpinnerReadyAt;
+    private int _tabAddSyncCheckVersion;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _tabAddSuccessTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _tabAddSyncTimeoutTimer;
 
     private void AppleListGroup_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -162,7 +189,7 @@ public sealed partial class MainWindow
             }
 
             e.Handled = true;
-            CommitListAdd(box, keepOpen: true);
+            CommitListAdd(box, keepOpen: false);
         }
         else if (e.Key == VirtualKey.Escape)
         {
@@ -316,20 +343,27 @@ public sealed partial class MainWindow
             ViewModel.SelectCloudList(first.Id);
         }
 
-        if (ViewModel.TabComposerActive && ReferenceEquals(_tabAddBox, TabAddBox))
+        if (_tabComposerPhase is TabComposerPhase.Collapsing or
+            TabComposerPhase.Syncing or TabComposerPhase.Success)
+        {
+            return;
+        }
+
+        if (_tabComposerPhase == TabComposerPhase.Editing)
         {
             FocusTabAddBox();
             return;
         }
 
         ViewModel.TabComposerActive = true;
-        AnimateTabComposer(open: true);
+        _tabComposerPhase = TabComposerPhase.Opening;
+        AnimateTabComposer(TabComposerMotion.Opening);
         TabAddCard.UpdateLayout();
     }
 
     private void FocusTabAddBox()
     {
-        if (!ViewModel.TabComposerActive)
+        if (!ViewModel.TabComposerActive || _tabComposerPhase != TabComposerPhase.Editing)
         {
             _tabAddBox = null;
             return;
@@ -345,7 +379,9 @@ public sealed partial class MainWindow
         TabAddBox.Focus(FocusState.Programmatic);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (ViewModel.TabComposerActive && TabAddBox.IsLoaded)
+            if (ViewModel.TabComposerActive &&
+                _tabComposerPhase == TabComposerPhase.Editing &&
+                TabAddBox.IsLoaded)
             {
                 TabAddBox.Focus(FocusState.Programmatic);
             }
@@ -376,7 +412,7 @@ public sealed partial class MainWindow
             }
 
             e.Handled = true;
-            CommitTabAdd(box, keepOpen: true);
+            CommitTabAdd(box, keepOpen: false);
         }
         else if (e.Key == VirtualKey.Escape)
         {
@@ -398,7 +434,9 @@ public sealed partial class MainWindow
             () => CommitTabAdd(box, keepOpen: false),
             () =>
             {
-                if (ViewModel.TabComposerActive && box.IsLoaded)
+                if (ViewModel.TabComposerActive &&
+                    _tabComposerPhase == TabComposerPhase.Editing &&
+                    box.IsLoaded)
                 {
                     FocusTabAddBox();
                 }
@@ -412,7 +450,7 @@ public sealed partial class MainWindow
 
     private void CommitTabAddDraft()
     {
-        if (!ViewModel.TabComposerActive)
+        if (_tabComposerPhase != TabComposerPhase.Editing)
         {
             return;
         }
@@ -422,7 +460,7 @@ public sealed partial class MainWindow
 
     private void CommitTabAdd(TextBox box, bool keepOpen)
     {
-        if (!ViewModel.TabComposerActive)
+        if (!ViewModel.TabComposerActive || _tabComposerPhase != TabComposerPhase.Editing)
         {
             return;
         }
@@ -430,70 +468,100 @@ public sealed partial class MainWindow
         var listId = ViewModel.SelectedCloudListId;
         var tab = ViewModel.CloudTabs.FirstOrDefault(candidate => candidate.Id == listId);
         var title = box.Text.Trim();
-        TodoItem? addedItem = null;
-        var startRect = default(Rect);
-        if (title.Length > 0 && tab is not null)
+        if (title.Length == 0 || tab is null)
         {
-            var parsed = NaturalDateParser.ParseRich(title, DateTime.Now);
-            var item = new TodoItem
-            {
-                Title = parsed.Title,
-                DueAt = parsed.DueAt,
-                Recurrence = parsed.Recurrence,
-                IsImportant = parsed.IsImportant,
-                CloudListId = tab.Id,
-                CloudListTitle = tab.Title,
-                CloudListColor = tab.Color,
-                CloudListRank = tab.Rank,
-            };
-            if (!keepOpen)
-            {
-                startRect = BoundsInRoot(TabAddCard);
-            }
-            ViewModel.AddItem(item);
-            if (ViewModel.Items.Contains(item))
-            {
-                addedItem = item;
-            }
-            box.Text = string.Empty;
-            UpdateFilterVisuals();
+            CloseTabComposer();
+            return;
         }
 
-        if (keepOpen && ViewModel.TabComposerActive)
+        var parsed = NaturalDateParser.ParseRich(title, DateTime.Now);
+        var item = new TodoItem
         {
+            Title = parsed.Title,
+            DueAt = parsed.DueAt,
+            Recurrence = parsed.Recurrence,
+            IsImportant = parsed.IsImportant,
+            CloudListId = tab.Id,
+            CloudListTitle = tab.Title,
+            CloudListColor = tab.Color,
+            CloudListRank = tab.Rank,
+        };
+        box.Text = string.Empty;
+
+        if (keepOpen)
+        {
+            ViewModel.AddItem(item);
+            UpdateFilterVisuals();
             _tabAddBox = TabAddBox;
             DispatcherQueue.TryEnqueue(FocusTabAddBox);
             return;
         }
 
-        if (!keepOpen && addedItem is not null &&
-            TryStartComposerToTodoMorph(addedItem, startRect))
+        if (!ViewModel.QueueAddItem(item))
+        {
+            CloseTabComposer();
+            return;
+        }
+
+        BeginTabAddSubmission(item);
+    }
+
+    private void BeginTabAddSubmission(TodoItem item)
+    {
+        CancelTabAddSuccessTimer();
+        CancelTabAddSyncTimeout();
+        StopTabAddSpinner();
+        _tabAddPendingItem = item;
+        _tabAddSyncFinished = false;
+        _tabAddSyncFailed = false;
+        _tabAddSyncCheckVersion++;
+        TabAddSyncGlyph.Opacity = 0;
+        TabAddPlus.Opacity = 0;
+        TabAddBox.IsReadOnly = true;
+        TabAddContent.IsHitTestVisible = false;
+        TabAddSaveButton.IsHitTestVisible = false;
+        _tabComposerPhase = TabComposerPhase.Collapsing;
+        AnimateTabComposer(TabComposerMotion.Submitting);
+    }
+
+    private void CloseTabComposer()
+    {
+        if (_tabComposerPhase is TabComposerPhase.Closed or TabComposerPhase.Closing)
+        {
+            return;
+        }
+
+        if (_tabComposerPhase is TabComposerPhase.Collapsing or
+            TabComposerPhase.Syncing or TabComposerPhase.Success)
         {
             FinishTabComposerImmediately();
             return;
         }
 
-        CloseTabComposer();
-    }
-
-    private void CloseTabComposer()
-    {
-        if (ViewModel.TabComposerActive)
-        {
-            ViewModel.TabComposerActive = false;
-        }
-
+        CancelTabAddSuccessTimer();
+        CancelTabAddSyncTimeout();
+        StopTabAddSpinner();
         _tabAddBox = null;
         if (TabAddBox.Text.Length > 0)
         {
             TabAddBox.Text = string.Empty;
         }
 
-        AnimateTabComposer(open: false);
+        _tabComposerPhase = TabComposerPhase.Closing;
+        AnimateTabComposer(TabComposerMotion.Closing);
     }
 
     private void FinishTabComposerImmediately()
     {
+        CommitPendingTabAddItem();
+        CancelTabAddSuccessTimer();
+        CancelTabAddSyncTimeout();
+        StopTabAddSpinner();
+        CancelTabAddSuccessBurst();
+        StopTabComposerMotion();
+
+        _tabComposerPhase = TabComposerPhase.Closed;
+        _tabComposerMotion = TabComposerMotion.None;
         if (ViewModel.TabComposerActive)
         {
             ViewModel.TabComposerActive = false;
@@ -505,26 +573,227 @@ public sealed partial class MainWindow
             TabAddBox.Text = string.Empty;
         }
 
+        HideTabComposerCard();
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
+    }
+
+    private void FinishTabComposerBeforeTabChange()
+    {
+        if (_tabComposerPhase == TabComposerPhase.Editing)
+        {
+            CommitTabAdd(TabAddBox, keepOpen: false);
+        }
+
+        FinishTabComposerImmediately();
+    }
+
+    private void StopTabComposerMotion()
+    {
         if (_tabComposerRenderHooked)
         {
             _tabComposerRenderHooked = false;
             CompositionTarget.Rendering -= TabComposer_Rendering;
         }
         _tabComposerClock.Stop();
+    }
 
+    private void HideTabComposerCard()
+    {
         TabAddCard.Visibility = Visibility.Collapsed;
         TabAddCard.Width = 42;
         TabAddCard.CornerRadius = new CornerRadius(21);
+        TabAddCard.Background = new SolidColorBrush(TabComposerBaseColor());
         TabAddContent.Opacity = 0;
         TabAddContent.IsHitTestVisible = false;
         TabAddPlus.Opacity = 1;
         TabAddCheckGlyph.Opacity = 0;
+        TabAddSyncGlyph.Opacity = 0;
+        TabAddBox.IsReadOnly = false;
+        TabAddSaveButton.Width = 34;
+        TabAddSaveButton.Height = 34;
+        TabAddSaveButton.Margin = new Thickness(0, 0, 4, 0);
+        TabAddSaveButton.IsHitTestVisible = true;
     }
 
-    private void AnimateTabComposer(bool open)
+    private async void CompletePendingTabAddFromSync(bool success)
     {
+        var pendingItem = _tabAddPendingItem;
+        if (pendingItem is null ||
+            _tabComposerPhase is not (TabComposerPhase.Collapsing or TabComposerPhase.Syncing))
+        {
+            return;
+        }
+
+        var checkVersion = ++_tabAddSyncCheckVersion;
+        _tabAddSyncFinished = true;
+        _tabAddSyncFailed = !success;
+        if (success)
+        {
+            try
+            {
+                var status = await AppleRepository.Service.CallAsync("sync_status");
+                var pendingPushes = status?["pending_pushes"]?.GetValue<int>() ?? 0;
+                if (pendingPushes > 0)
+                {
+                    if (checkVersion == _tabAddSyncCheckVersion &&
+                        ReferenceEquals(_tabAddPendingItem, pendingItem))
+                    {
+                        _tabAddSyncFinished = false;
+                    }
+
+                    return;
+                }
+            }
+            catch
+            {
+                // 状态读取失败时沿用同步事件，避免按钮一直停在转圈状态。
+            }
+        }
+
+        if (checkVersion != _tabAddSyncCheckVersion ||
+            !ReferenceEquals(_tabAddPendingItem, pendingItem) ||
+            _tabComposerPhase is not (TabComposerPhase.Collapsing or TabComposerPhase.Syncing))
+        {
+            return;
+        }
+
+        if (_tabComposerPhase == TabComposerPhase.Syncing)
+        {
+            ScheduleTabAddSuccessIfReady();
+        }
+    }
+
+    private void ScheduleTabAddSuccessIfReady()
+    {
+        if (_tabComposerPhase != TabComposerPhase.Syncing ||
+            !_tabAddSyncFinished ||
+            _tabAddSuccessTimer is not null)
+        {
+            return;
+        }
+
+        var remaining = _tabAddSpinnerReadyAt - DateTime.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            BeginTabAddSuccess();
+            return;
+        }
+
+        var timer = _dispatcher.CreateTimer();
+        _tabAddSuccessTimer = timer;
+        timer.Interval = remaining;
+        timer.IsRepeating = false;
+        timer.Tick += (sender, _) =>
+        {
+            sender.Stop();
+            if (ReferenceEquals(_tabAddSuccessTimer, sender))
+            {
+                _tabAddSuccessTimer = null;
+            }
+
+            BeginTabAddSuccess();
+        };
+        timer.Start();
+    }
+
+    private void BeginTabAddSuccess()
+    {
+        CancelTabAddSuccessTimer();
+        CancelTabAddSyncTimeout();
+        if (_tabComposerPhase != TabComposerPhase.Syncing || _tabAddPendingItem is null)
+        {
+            return;
+        }
+
+        StopTabAddSpinner();
+        if (_tabAddSyncFailed)
+        {
+            CommitPendingTabAddItem();
+            CloseTabComposerAfterFailure();
+            return;
+        }
+
+        _tabComposerPhase = TabComposerPhase.Success;
+        CommitPendingTabAddItem();
+        PlayTabAddSuccessBurst(TabComposerBaseColor(), FinishTabAddSuccess);
+    }
+
+    private void CloseTabComposerAfterFailure()
+    {
+        TabAddCheckGlyph.Opacity = 0;
+        TabAddSyncGlyph.Opacity = 0;
+        TabAddPlus.Opacity = 0;
+        _tabComposerPhase = TabComposerPhase.Closing;
+        AnimateTabComposer(TabComposerMotion.Closing);
+    }
+
+    private void CommitPendingTabAddItem()
+    {
+        var item = _tabAddPendingItem;
+        _tabAddPendingItem = null;
+        if (item is null)
+        {
+            return;
+        }
+
+        ViewModel.CommitQueuedItem(item);
+        UpdateFilterVisuals();
+    }
+
+    private void FinishTabAddSuccess()
+    {
+        _tabComposerPhase = TabComposerPhase.Closed;
+        _tabComposerMotion = TabComposerMotion.None;
+        _tabAddBox = null;
+        if (ViewModel.TabComposerActive)
+        {
+            ViewModel.TabComposerActive = false;
+        }
+
+        HideTabComposerCard();
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
+    }
+
+    private void CancelTabAddSuccessTimer()
+    {
+        _tabAddSuccessTimer?.Stop();
+        _tabAddSuccessTimer = null;
+    }
+
+    private void StartTabAddSyncTimeout()
+    {
+        CancelTabAddSyncTimeout();
+        var timer = _dispatcher.CreateTimer();
+        _tabAddSyncTimeoutTimer = timer;
+        timer.Interval = TimeSpan.FromSeconds(60);
+        timer.IsRepeating = false;
+        timer.Tick += (sender, _) =>
+        {
+            sender.Stop();
+            if (ReferenceEquals(_tabAddSyncTimeoutTimer, sender))
+            {
+                _tabAddSyncTimeoutTimer = null;
+            }
+
+            if (_tabComposerPhase == TabComposerPhase.Syncing && !_tabAddSyncFinished)
+            {
+                CompletePendingTabAddFromSync(success: false);
+            }
+        };
+        timer.Start();
+    }
+
+    private void CancelTabAddSyncTimeout()
+    {
+        _tabAddSyncTimeoutTimer?.Stop();
+        _tabAddSyncTimeoutTimer = null;
+    }
+
+    private void AnimateTabComposer(TabComposerMotion motion)
+    {
+        var open = motion == TabComposerMotion.Opening;
         var wasVisible = TabAddCard.Visibility == Visibility.Visible;
-        if (!open && !wasVisible)
+        if ((motion is TabComposerMotion.Closing or TabComposerMotion.Submitting) && !wasVisible)
         {
             return;
         }
@@ -532,9 +801,6 @@ public sealed partial class MainWindow
         var baseColor = TabComposerBaseColor();
         var startWidth = wasVisible ? TabAddCard.Width : 42;
         var startRadius = wasVisible ? TabAddCard.CornerRadius.TopLeft : 21;
-        var startColor = wasVisible && TabAddCard.Background is SolidColorBrush current
-            ? current.Color
-            : baseColor;
         var startContentOpacity = wasVisible ? TabAddContent.Opacity : 0;
         var startPlusOpacity = wasVisible ? TabAddPlus.Opacity : 1;
         var startCheckOpacity = wasVisible ? TabAddCheckGlyph.Opacity : 0;
@@ -547,30 +813,43 @@ public sealed partial class MainWindow
             startRadius = 21;
         }
 
-        if (open)
+        TabAddCard.Visibility = Visibility.Visible;
+        TabAddBox.IsReadOnly = !open;
+        TabAddContent.IsHitTestVisible = open;
+        TabAddSaveButton.IsHitTestVisible = open;
+        if (motion == TabComposerMotion.Submitting)
         {
-            TabAddCard.Visibility = Visibility.Visible;
-            TabAddContent.IsHitTestVisible = true;
-        }
-        else
-        {
-            TabAddContent.IsHitTestVisible = false;
+            TabAddSyncGlyph.Opacity = 0;
+            TabAddPlus.Opacity = 0;
         }
 
-        var brush = new SolidColorBrush(startColor);
-        TabAddCard.Background = brush;
+        var surfaceColor = TabComposerSurfaceColor(baseColor);
+        TabAddCard.Background = new AcrylicBrush
+        {
+            TintColor = surfaceColor,
+            TintOpacity = TabComposerExpandedTintOpacity(),
+            FallbackColor = surfaceColor,
+        };
 
-        _tabComposerOpening = open;
+        _tabComposerMotion = motion;
         _tabComposerFromWidth = Math.Max(42, startWidth);
         _tabComposerToWidth = open ? TabComposerExpandedWidth() : 42;
         _tabComposerFromRadius = Math.Clamp(startRadius, 14, 21);
-        _tabComposerToRadius = open ? 14 : 21;
-        _tabComposerFromColor = startColor;
-        _tabComposerToColor = open ? TabComposerSurfaceColor(baseColor) : baseColor;
+        _tabComposerToRadius = 21;
+        var startButtonSize = wasVisible && !double.IsNaN(TabAddSaveButton.Width)
+            ? TabAddSaveButton.Width
+            : 42;
+        _tabComposerFromButtonSize = Math.Clamp(startButtonSize, 34, 42);
+        _tabComposerToButtonSize = open ? 34 : 42;
         _tabComposerFromContentOpacity = startContentOpacity;
         _tabComposerFromPlusOpacity = startPlusOpacity;
         _tabComposerFromCheckOpacity = startCheckOpacity;
-        _tabComposerDurationSeconds = open ? 0.30 : 0.22;
+        _tabComposerDurationSeconds = motion switch
+        {
+            TabComposerMotion.Opening => 0.30,
+            TabComposerMotion.Submitting => 0.24,
+            _ => 0.22,
+        };
         _tabComposerFocusRequested = false;
 
         ApplyTabComposerFrame(0);
@@ -594,7 +873,9 @@ public sealed partial class MainWindow
         var progress = Math.Clamp(_tabComposerElapsedSeconds / _tabComposerDurationSeconds, 0, 1);
         ApplyTabComposerFrame(progress);
 
-        if (_tabComposerOpening && progress >= 0.86 && !_tabComposerFocusRequested)
+        if (_tabComposerMotion == TabComposerMotion.Opening &&
+            progress >= 0.86 &&
+            !_tabComposerFocusRequested)
         {
             _tabComposerFocusRequested = true;
             FocusTabAddBox();
@@ -609,9 +890,35 @@ public sealed partial class MainWindow
         CompositionTarget.Rendering -= TabComposer_Rendering;
         _tabComposerClock.Stop();
 
-        if (!_tabComposerOpening)
+        var completedMotion = _tabComposerMotion;
+        _tabComposerMotion = TabComposerMotion.None;
+        if (completedMotion == TabComposerMotion.Opening)
         {
-            TabAddCard.Visibility = Visibility.Collapsed;
+            _tabComposerPhase = TabComposerPhase.Editing;
+            FocusTabAddBox();
+        }
+        else if (completedMotion == TabComposerMotion.Submitting)
+        {
+            _tabComposerPhase = TabComposerPhase.Syncing;
+            TabAddCheckGlyph.Opacity = 0;
+            TabAddSyncGlyph.Opacity = 0;
+            TabAddPlus.Opacity = 0;
+            _tabAddSpinnerReadyAt = DateTime.UtcNow.AddMilliseconds(420);
+            StartTabAddSpinner();
+            StartTabAddSyncTimeout();
+            ScheduleTabAddSuccessIfReady();
+        }
+        else if (completedMotion == TabComposerMotion.Closing)
+        {
+            _tabComposerPhase = TabComposerPhase.Closed;
+            _tabAddBox = null;
+            if (ViewModel.TabComposerActive)
+            {
+                ViewModel.TabComposerActive = false;
+            }
+
+            HideTabComposerCard();
+            DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
         }
     }
 
@@ -619,21 +926,28 @@ public sealed partial class MainWindow
     {
         var morph = EaseInOutCubic(progress);
         var width = Lerp(_tabComposerFromWidth, _tabComposerToWidth, morph);
-        if (_tabComposerOpening)
+        if (_tabComposerMotion == TabComposerMotion.Opening)
         {
             width += Math.Sin(morph * Math.PI) * 3;
         }
         TabAddCard.Width = width;
 
+        var buttonSize = Lerp(
+            _tabComposerFromButtonSize,
+            _tabComposerToButtonSize,
+            morph);
+        TabAddSaveButton.Width = buttonSize;
+        TabAddSaveButton.Height = buttonSize;
+        TabAddSaveButton.Margin = new Thickness(
+            0,
+            0,
+            (42 - buttonSize) / 2,
+            0);
+
         var radius = Lerp(_tabComposerFromRadius, _tabComposerToRadius, morph);
         TabAddCard.CornerRadius = new CornerRadius(radius);
 
-        if (TabAddCard.Background is SolidColorBrush brush)
-        {
-            brush.Color = LerpColor(_tabComposerFromColor, _tabComposerToColor, morph);
-        }
-
-        if (_tabComposerOpening)
+        if (_tabComposerMotion == TabComposerMotion.Opening)
         {
             var plusFade = EaseInOutCubic(Math.Clamp((progress - 0.18) / 0.27, 0, 1));
             var checkFade = EaseOutCubic(Math.Clamp((progress - 0.46) / 0.30, 0, 1));
@@ -642,13 +956,22 @@ public sealed partial class MainWindow
             TabAddCheckGlyph.Opacity = Lerp(_tabComposerFromCheckOpacity, 1, checkFade);
             TabAddContent.Opacity = Lerp(_tabComposerFromContentOpacity, 1, contentFade);
         }
-        else
+        else if (_tabComposerMotion == TabComposerMotion.Closing)
         {
             var contentFade = EaseInOutCubic(Math.Clamp(progress / 0.30, 0, 1));
             var plusFade = EaseOutCubic(Math.Clamp((progress - 0.52) / 0.33, 0, 1));
             TabAddContent.Opacity = Lerp(_tabComposerFromContentOpacity, 0, contentFade);
             TabAddCheckGlyph.Opacity = Lerp(_tabComposerFromCheckOpacity, 0, contentFade);
             TabAddPlus.Opacity = Lerp(_tabComposerFromPlusOpacity, 1, plusFade);
+        }
+        else
+        {
+            var contentFade = EaseInOutCubic(Math.Clamp(progress / 0.42, 0, 1));
+            var checkFade = EaseInOutCubic(Math.Clamp(progress / 0.62, 0, 1));
+            TabAddContent.Opacity = Lerp(_tabComposerFromContentOpacity, 0, contentFade);
+            TabAddCheckGlyph.Opacity = Lerp(_tabComposerFromCheckOpacity, 0, checkFade);
+            TabAddSyncGlyph.Opacity = 0;
+            TabAddPlus.Opacity = 0;
         }
     }
 
@@ -660,7 +983,7 @@ public sealed partial class MainWindow
             hostWidth = Root.ActualWidth;
         }
 
-        return Math.Clamp(hostWidth - 36, 160, 360);
+        return Math.Round(Math.Clamp(hostWidth - 36, 160, 360));
     }
 
     private Color TabComposerBaseColor()
@@ -675,28 +998,21 @@ public sealed partial class MainWindow
             : Color.FromArgb(255, 242, 201, 76);
     }
 
-    private static Color TabComposerSurfaceColor(Color accent)
+    private Color TabComposerSurfaceColor(Color accent)
     {
-        var neutral = Application.Current.Resources["ItemCardHoverBrush"] is SolidColorBrush { Color: var c }
-            ? c
-            : Color.FromArgb(30, 255, 255, 255);
-        var alpha = (byte)Math.Clamp(neutral.A + 10, 34, 56);
+        var dark = Root.ActualTheme == ElementTheme.Dark;
+        var neutral = dark
+            ? Color.FromArgb(255, 32, 36, 42)
+            : Color.FromArgb(255, 244, 246, 249);
         return Color.FromArgb(
-            alpha,
-            (byte)Math.Round((neutral.R * 0.72) + (accent.R * 0.28)),
-            (byte)Math.Round((neutral.G * 0.72) + (accent.G * 0.28)),
-            (byte)Math.Round((neutral.B * 0.72) + (accent.B * 0.28)));
+            255,
+            (byte)Math.Round((neutral.R * 0.92) + (accent.R * 0.08)),
+            (byte)Math.Round((neutral.G * 0.92) + (accent.G * 0.08)),
+            (byte)Math.Round((neutral.B * 0.92) + (accent.B * 0.08)));
     }
 
-    private static Color LerpColor(Color from, Color to, double progress) =>
-        Color.FromArgb(
-            LerpChannel(from.A, to.A, progress),
-            LerpChannel(from.R, to.R, progress),
-            LerpChannel(from.G, to.G, progress),
-            LerpChannel(from.B, to.B, progress));
-
-    private static byte LerpChannel(byte from, byte to, double progress) =>
-        (byte)Math.Clamp(Math.Round(from + ((to - from) * progress)), 0, 255);
+    private double TabComposerExpandedTintOpacity() =>
+        Root.ActualTheme == ElementTheme.Dark ? 0.72 : 0.80;
 
     private static double Lerp(double from, double to, double progress) =>
         from + ((to - from) * progress);

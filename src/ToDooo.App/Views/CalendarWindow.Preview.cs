@@ -59,6 +59,7 @@ public sealed partial class CalendarWindow
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        ApplyListAccent(check, entry);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "标记完成");
         check.Tapped += (_, args) => args.Handled = true;
         check.Click += (_, _) =>
@@ -87,7 +88,7 @@ public sealed partial class CalendarWindow
             Width = 3,
             CornerRadius = new CornerRadius(1.5),
             VerticalAlignment = VerticalAlignment.Stretch,
-            Background = new SolidColorBrush(TodoMarkerColor),
+            Background = ListMarkerBrush(entry),
         };
         Grid.SetColumn(bar, 1);
         content.Children.Add(bar);
@@ -188,6 +189,7 @@ public sealed partial class CalendarWindow
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        ApplyListAccent(check, entry);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "标记完成");
         check.Tapped += (_, args) => args.Handled = true;
         check.Click += (_, _) =>
@@ -208,7 +210,7 @@ public sealed partial class CalendarWindow
             CornerRadius = new CornerRadius(1),
             VerticalAlignment = VerticalAlignment.Stretch,
             Opacity = 0.7,
-            Background = new SolidColorBrush(TodoMarkerColor),
+            Background = ListMarkerBrush(entry),
         };
         Grid.SetColumn(bar, 1);
         content.Children.Add(bar);
@@ -342,7 +344,7 @@ public sealed partial class CalendarWindow
                 Width = 4,
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Stretch,
-                Background = new SolidColorBrush(TodoMarkerColor),
+                Background = ListMarkerBrush(entry),
             });
 
             var completionBox = new CheckBox
@@ -352,6 +354,7 @@ public sealed partial class CalendarWindow
                 Margin = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Top,
             };
+            ApplyListAccent(completionBox, entry);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(completionBox, "标记完成");
             Grid.SetColumn(completionBox, 1);
             headerGrid.Children.Add(completionBox);
@@ -1139,6 +1142,7 @@ public sealed partial class CalendarWindow
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        ApplyListAccent(check, new CalendarEntry(parent, subtask));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check, "子任务完成");
         check.Click += (_, _) =>
         {

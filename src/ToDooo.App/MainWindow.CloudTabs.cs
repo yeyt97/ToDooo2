@@ -104,8 +104,7 @@ public sealed partial class MainWindow
         var newIndex = ViewModel.CloudTabs.ToList().FindIndex(item => item.Id == tab.Id);
         var direction = newIndex >= oldIndex ? 1 : -1;
 
-        CommitTabAddDraft();
-        CancelTodoMorph();
+        FinishTabComposerBeforeTabChange();
 
         _tabTransitionVersion++;
         var version = _tabTransitionVersion;
@@ -151,6 +150,7 @@ public sealed partial class MainWindow
             // 先换数据，再把入场动画交给合成线程。这里不再同步 UpdateLayout：
             // 容器创建和布局那点时间动画照常在走，就不会「先卡一下再淡入」。
             ViewModel.RefreshVisibleItems();
+            UpdateSmartViewVisuals();
 
             visual.StopAnimation("Opacity");
             visual.StopAnimation("Translation");
@@ -351,7 +351,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        CommitTabAddDraft();
+        FinishTabComposerBeforeTabChange();
         ViewModel.SelectCloudList(listId);
         StartTabComposer();
     }

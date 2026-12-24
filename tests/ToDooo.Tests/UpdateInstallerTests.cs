@@ -12,7 +12,7 @@ public class UpdateInstallerTests
 
         Assert.NotNull(url);
         Assert.Equal(
-            "https://github.com/yeyt97/ToDooo/releases/download/v1.10.1/ToDooo-1.10.1-win-x64.zip",
+            "https://github.com/yeyt97/ToDooo2/releases/download/v1.10.1/ToDooo-1.10.1-win-x64.zip",
             url!.ToString());
     }
 
@@ -21,6 +21,17 @@ public class UpdateInstallerTests
     {
         Assert.EndsWith("/v2.0.0/ToDooo-2.0.0-setup.exe", UpdateService.SetupDownloadUrl("2.0.0")!.ToString());
         Assert.EndsWith("/v2.0.0/ToDooo-2.0.0-win-x64.zip", UpdateService.PortableDownloadUrl("2.0.0")!.ToString());
+    }
+
+    [Fact]
+    public void Arm64Urls_SelectTheNativeArm64Assets()
+    {
+        Assert.EndsWith(
+            "/v2.0.0/ToDooo-2.0.0-arm64-setup.exe",
+            UpdateService.SetupDownloadUrl("2.0.0", "arm64")!.ToString());
+        Assert.EndsWith(
+            "/v2.0.0/ToDooo-2.0.0-win-arm64.zip",
+            UpdateService.PortableDownloadUrl("2.0.0", "arm64")!.ToString());
     }
 
     [Theory]

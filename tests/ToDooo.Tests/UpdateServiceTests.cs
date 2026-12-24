@@ -31,8 +31,20 @@ public sealed class UpdateServiceTests
 
         Assert.NotNull(uri);
         Assert.Equal(
-            $"https://github.com/yeyt97/ToDooo/releases/download/v{version}/ToDooo-{version}-setup.exe",
+            $"https://github.com/yeyt97/ToDooo2/releases/download/v{version}/ToDooo-{version}-setup.exe",
             uri!.ToString());
+    }
+
+    [Theory]
+    [InlineData("x64", "ToDooo-2.0.0-setup.exe", "ToDooo-2.0.0-win-x64.zip")]
+    [InlineData("arm64", "ToDooo-2.0.0-arm64-setup.exe", "ToDooo-2.0.0-win-arm64.zip")]
+    public void AssetNames_AreSelectedPerArchitecture(
+        string architecture,
+        string setup,
+        string portable)
+    {
+        Assert.Equal(setup, UpdateService.SetupFileName("2.0.0", architecture));
+        Assert.Equal(portable, UpdateService.PortableFileName("2.0.0", architecture));
     }
 
     [Theory]
@@ -53,12 +65,12 @@ public sealed class UpdateServiceTests
               <entry>
                 <id>tag:github.com,2008:Repository/1466414667/v1.8.0</id>
                 <updated>2026-11-25T01:23:20Z</updated>
-                <link rel="alternate" type="text/html" href="https://github.com/yeyt97/ToDooo/releases/tag/v1.8.0"/>
+                <link rel="alternate" type="text/html" href="https://github.com/yeyt97/ToDooo2/releases/tag/v1.8.0"/>
                 <title>ToDooo v1.8.0</title>
               </entry>
               <entry>
                 <id>tag:github.com,2008:Repository/1466414667/v1.7.0</id>
-                <link rel="alternate" type="text/html" href="https://github.com/yeyt97/ToDooo/releases/tag/v1.7.0"/>
+                <link rel="alternate" type="text/html" href="https://github.com/yeyt97/ToDooo2/releases/tag/v1.7.0"/>
                 <title>ToDooo v1.7.0</title>
               </entry>
             </feed>
@@ -68,7 +80,7 @@ public sealed class UpdateServiceTests
 
         Assert.NotNull(parsed);
         Assert.Equal("v1.8.0", parsed!.Value.Tag);
-        Assert.Equal("https://github.com/yeyt97/ToDooo/releases/tag/v1.8.0", parsed.Value.Url);
+        Assert.Equal("https://github.com/yeyt97/ToDooo2/releases/tag/v1.8.0", parsed.Value.Url);
         Assert.True(UpdateService.IsNewer(parsed.Value.Tag, Current));
     }
 

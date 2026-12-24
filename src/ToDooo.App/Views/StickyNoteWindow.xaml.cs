@@ -1,8 +1,10 @@
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using ToDooo.Helpers;
@@ -53,6 +55,9 @@ public sealed partial class StickyNoteWindow : Window
     private bool _closing;
     private bool _taskbarPresence;
     private readonly NativeMethods.SUBCLASSPROC _minimizeProc;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _displayChangeTimer;
+    private int _displayChangePassesRemaining;
+    private int _observedDpi;
 
     private bool _dragging;
     private NativeMethods.POINT _dragStartCursor;
@@ -104,6 +109,7 @@ public sealed partial class StickyNoteWindow : Window
         _appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(_hwnd));
 
         ConfigureWindow();
+        _observedDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
         _minimizeProc = MinimizeWndProc;
         NativeMethods.SetWindowSubclass(_hwnd, _minimizeProc, (UIntPtr)1, IntPtr.Zero);
         BuildColorSwatches();
@@ -197,6 +203,27 @@ public sealed partial class StickyNoteWindow : Window
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
 
+    public void PlayAttentionAnimation()
+    {
+        CancelLeaveFade();
+        AnimateNoteOpacity(1.0);
+
+        var swatch = StickyColorTheme.Resolve(_note.Color).Swatch;
+        AttentionPulseLayer.Background = new SolidColorBrush(
+            Color.FromArgb(46, swatch.R, swatch.G, swatch.B));
+
+        var visual = ElementCompositionPreview.GetElementVisual(AttentionPulseLayer);
+        var compositor = visual.Compositor;
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.Duration = TimeSpan.FromMilliseconds(520);
+        opacity.InsertKeyFrame(0f, 0f);
+        opacity.InsertKeyFrame(0.22f, 1f);
+        opacity.InsertKeyFrame(1f, 0f);
+
+        visual.StopAnimation("Opacity");
+        visual.StartAnimation("Opacity", opacity);
+    }
+
     private void ConfigureWindow()
     {
         _appWindow.Title = "便签";
@@ -273,6 +300,29 @@ public sealed partial class StickyNoteWindow : Window
         {
             TaskbarTab.RedirectIconicPosition(hwnd, lParam);
         }
+        else if (msg == NativeMethods.WM_DPICHANGED)
+        {
+            var newDpi = (int)(wParam.ToInt64() & 0xFFFF);
+            _observedDpi = newDpi;
+            if (!_closing && !NativeMethods.IsIconic(_hwnd) &&
+                NativeMethods.GetWindowRect(_hwnd, out var current))
+            {
+                var scale = newDpi / 96.0;
+                var width = Math.Max((int)Math.Round(240 * scale), (int)Math.Round(_note.Width * scale));
+                var height = Math.Max((int)Math.Round(220 * scale), (int)Math.Round(_note.Height * scale));
+                var left = current.Left + (current.Right - current.Left - width) / 2;
+                var top = current.Top + (current.Bottom - current.Top - height) / 2;
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, left, top, width, height,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+
+            DispatcherQueue.TryEnqueue(ScheduleDisplayChangeAdaptation);
+        }
+        else if (msg == NativeMethods.WM_DISPLAYCHANGE)
+        {
+            DispatcherQueue.TryEnqueue(ScheduleDisplayChangeAdaptation);
+        }
         else if (msg == NativeMethods.WM_SIZE)
         {
             var minimized = wParam.ToInt64() == NativeMethods.SIZE_MINIMIZED;
@@ -299,6 +349,81 @@ public sealed partial class StickyNoteWindow : Window
         }
 
         return NativeMethods.DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    /// <summary>RDP 动态改分辨率时工作区更新可能滞后，延迟复核几次再按新 DPI 摆放。</summary>
+    private void ScheduleDisplayChangeAdaptation()
+    {
+        AdaptToDisplayChange();
+
+        _displayChangePassesRemaining = 3;
+        if (_displayChangeTimer is null)
+        {
+            _displayChangeTimer = DispatcherQueue.CreateTimer();
+            _displayChangeTimer.Interval = TimeSpan.FromMilliseconds(180);
+            _displayChangeTimer.IsRepeating = true;
+            _displayChangeTimer.Tick += (sender, _) =>
+            {
+                AdaptToDisplayChange();
+                if (--_displayChangePassesRemaining <= 0)
+                {
+                    sender.Stop();
+                }
+            };
+        }
+
+        _displayChangeTimer.Stop();
+        _displayChangeTimer.Start();
+    }
+
+    private void AdaptToDisplayChange()
+    {
+        if (_closing || NativeMethods.IsIconic(_hwnd) || _dragging ||
+            Helpers.WindowDragHelper.IsTouchDragActive(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        {
+            return;
+        }
+
+        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi <= 0)
+        {
+            return;
+        }
+
+        var scale = dpi / 96.0;
+        var width = Math.Max((int)Math.Round(240 * scale), (int)Math.Round(_note.Width * scale));
+        var height = Math.Max((int)Math.Round(220 * scale), (int)Math.Round(_note.Height * scale));
+        var left = rect.Left + (rect.Right - rect.Left - width) / 2;
+        var top = rect.Top + (rect.Bottom - rect.Top - height) / 2;
+        var area = DisplayArea.GetFromPoint(
+            new PointInt32(left + width / 2, top + height / 2),
+            DisplayAreaFallback.Nearest).WorkArea;
+
+        width = Math.Min(width, Math.Max(1, area.Width));
+        height = Math.Min(height, Math.Max(1, area.Height));
+        left = Math.Clamp(left, area.X, area.X + Math.Max(0, area.Width - width));
+        if (_isTopDocked)
+        {
+            _dockedWorkTop = area.Y;
+            const int PeekStripPx = 6;
+            top = _isCollapsed ? area.Y - Math.Max(0, height - PeekStripPx) : area.Y;
+        }
+        else
+        {
+            top = Math.Clamp(top, area.Y, area.Y + Math.Max(0, area.Height - height));
+        }
+
+        _observedDpi = dpi;
+        if (rect.Left == left && rect.Top == top && rect.Right == left + width &&
+            rect.Bottom == top + height)
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, left, top, width, height,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 
     private void SetTaskbarPresence(bool desired)
@@ -910,6 +1035,7 @@ public sealed partial class StickyNoteWindow : Window
     {
         if (Helpers.WindowDragHelper.TryEndTouchDrag(_hwnd, e))
         {
+            AdaptAfterDragIfDpiChanged();
             EvaluateTopDockAfterDrag();
             return;
         }
@@ -920,6 +1046,7 @@ public sealed partial class StickyNoteWindow : Window
         }
 
         _dragging = false;
+        AdaptAfterDragIfDpiChanged();
         ((UIElement)sender).ReleasePointerCapture(e.Pointer);
         EvaluateTopDockAfterDrag();
         e.Handled = true;
@@ -932,7 +1059,17 @@ public sealed partial class StickyNoteWindow : Window
         Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
         if (wasDragging)
         {
+            AdaptAfterDragIfDpiChanged();
             EvaluateTopDockAfterDrag();
+        }
+    }
+
+    private void AdaptAfterDragIfDpiChanged()
+    {
+        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi > 0 && _observedDpi > 0 && dpi != _observedDpi)
+        {
+            AdaptToDisplayChange();
         }
     }
 

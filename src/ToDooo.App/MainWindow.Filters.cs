@@ -306,6 +306,10 @@ public sealed partial class MainWindow : Window
         foreach (var button in _smartViewButtons)
         {
             var active = button.Tag is SmartView view && (int)view == ViewModel.SelectedSmartView;
+            if (button.Tag is SmartView chipView)
+            {
+                button.Content = $"{SmartViewInfo.Title(chipView)} {ViewModel.CountSmartView(chipView)}";
+            }
             button.Background = active
                 ? PaletteBrush("SegmentSelectedBrush")
                 : PaletteBrush("TransparentBrush");

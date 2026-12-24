@@ -4,5 +4,6 @@ obj/
 .tmp/
 *.user
 publish/
+out/
 .workbuddy/
 .claude/settings.local.json

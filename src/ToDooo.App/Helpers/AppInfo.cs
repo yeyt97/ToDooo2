@@ -12,5 +12,5 @@ public static class AppInfo
     public static string DisplayVersion => Version.ToString(3);
 
     public static string AboutLine =>
-        $"ToDooo {DisplayVersion} · WinUI 3\n数据目录：%LocalAppData%\\ToDooo";
+        $"ToDooo2 {DisplayVersion} · WinUI 3\n数据目录：%LocalAppData%\\ToDooo";
 }

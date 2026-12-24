@@ -17,5 +17,8 @@ public partial class CloudListTab : ObservableObject
     [ObservableProperty]
     private bool isSelected;
 
+    [ObservableProperty]
+    private int count;
+
     public int Rank { get; init; }
 }

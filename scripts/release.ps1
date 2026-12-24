@@ -1,18 +1,18 @@
-# ToDooo release helper.
-# Keeps version numbers in one place (csproj + app.manifest), builds, tests, packs a ZIP and an installer.
+# ToDooo2 release helper.
+# Bumps csproj + manifest, tests, publishes x64 and ARM64, then packs both ZIPs.
+# When Inno Setup is installed it also builds both installers.
 # ASCII-only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
 #
 # Usage:
-#   pwsh scripts/release.ps1 -Version 1.4.0
-#   pwsh scripts/release.ps1 -Version 1.4.1 -SkipTests
-#   pwsh scripts/release.ps1 -Version 1.5.0 -Deploy
+#   pwsh scripts/release.ps1 -Version 2.0.0
+#   pwsh scripts/release.ps1 -Version 2.0.1 -SkipTests
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$SkipTests,
     [switch]$Deploy,
-    [string]$DeployDir = 'C:\apps\ToDooo'
+    [string]$DeployDir = 'C:\apps\ToDooo2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,11 +21,11 @@ $csproj = Join-Path $root 'src/ToDooo.App/ToDooo.csproj'
 $manifest = Join-Path $root 'src/ToDooo.App/app.manifest'
 $tests = Join-Path $root 'tests/ToDooo.Tests/ToDooo.Tests.csproj'
 $cliProj = Join-Path $root 'src/ToDooo.Cli/ToDooo.Cli.csproj'
-$publishDir = Join-Path $root 'src/ToDooo.App/bin/Release/net11.0-windows10.0.26100.0/win-x64/publish'
+$publishRoot = Join-Path $root 'out/release'
 $zipDir = Join-Path $root 'publish'
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Version must be MAJOR.MINOR.PATCH (e.g. 1.4.0). Got: '$Version'"
+    throw "Version must be MAJOR.MINOR.PATCH (e.g. 2.0.0). Got: '$Version'"
 }
 
 function Update-CsprojVersion {
@@ -45,12 +45,12 @@ function Update-ManifestVersion {
     Set-Content -Path $Path -Value $text -NoNewline -Encoding UTF8
 }
 
+Remove-Item -LiteralPath $publishRoot -Recurse -Force -ErrorAction SilentlyContinue
+
 Write-Host "[1/7] Version -> $Version"
 Update-CsprojVersion -Path $csproj -Version $Version
 Update-ManifestVersion -Path $manifest -Version $Version
 
-# 从 CHANGELOG.md 抽出本版本一节，写成 RELEASE_NOTES.md：
-# CI 用它当 GitHub Release 正文，所以缺这一节就直接失败，免得又发出「没有更新内容」的版本。
 Write-Host "[2/7] Release notes -> $Version"
 $changelog = Join-Path $root 'CHANGELOG.md'
 $notesPath = Join-Path $root 'RELEASE_NOTES.md'
@@ -62,7 +62,8 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -notmatch '^##\s') { continue }
     if ($start -lt 0) {
         if ($lines[$i] -match ('^##\s+' + [regex]::Escape($Version) + '(\s|$)')) { $start = $i }
-    } else {
+    }
+    else {
         $end = $i
         break
     }
@@ -76,68 +77,106 @@ Write-Host "  $($body.Length) chars"
 
 if ($SkipTests) {
     Write-Host '[3/7] Tests skipped'
-} else {
+}
+else {
     Write-Host '[3/7] Running tests'
     dotnet test $tests
     if ($LASTEXITCODE -ne 0) { throw "Tests failed with exit code $LASTEXITCODE" }
 }
 
-Write-Host '[4/7] Publishing self-contained Release (win-x64)'
-dotnet publish $csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64
-if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE" }
+$architectures = @(
+    @{ Name = 'x64'; Platform = 'x64'; Rid = 'win-x64' },
+    @{ Name = 'arm64'; Platform = 'ARM64'; Rid = 'win-arm64' }
+)
 
-# 命令行入口单独发布成单文件，放进 <app>\cli\：安装包和 ZIP 都会把它带上，
-# 安装目录里 {app}\cli 会被加进用户 PATH，所以 td 可以直接敲。
-Write-Host '[5/7] Publishing CLI (td.exe, single file)'
-$cliDir = Join-Path $publishDir 'cli'
-if (Test-Path $cliDir) { Remove-Item $cliDir -Recurse -Force }
-dotnet publish $cliProj -c Release -r win-x64 --self-contained `
-    -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $cliDir
-if ($LASTEXITCODE -ne 0) { throw "CLI publish failed with exit code $LASTEXITCODE" }
+Write-Host '[4/7] Publishing app and CLI (x64 + ARM64)'
+foreach ($arch in $architectures) {
+    $publishDir = Join-Path $publishRoot $arch.Name
+    Write-Host "  App: $($arch.Rid)"
+    dotnet publish $csproj -c Release -r $arch.Rid --self-contained true `
+        -p:Platform=$($arch.Platform) -p:WindowsAppSDKSelfContained=true -o $publishDir
+    if ($LASTEXITCODE -ne 0) { throw "App publish failed for $($arch.Rid): $LASTEXITCODE" }
 
-Write-Host '[6/7] Packing ZIP'
+    $cliDir = Join-Path $publishDir 'cli'
+    Write-Host "  CLI: $($arch.Rid)"
+    dotnet publish $cliProj -c Release -r $arch.Rid --self-contained `
+        -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $cliDir
+    if ($LASTEXITCODE -ne 0) { throw "CLI publish failed for $($arch.Rid): $LASTEXITCODE" }
+}
+
+Write-Host '[5/7] Packing ZIPs'
 New-Item -ItemType Directory -Path $zipDir -Force | Out-Null
-$zip = Join-Path $zipDir "ToDooo-$Version-win-x64.zip"
-$stage = Join-Path ([System.IO.Path]::GetTempPath()) ('todooo-stage-' + [guid]::NewGuid().ToString('N'))
-$stageApp = Join-Path $stage 'ToDooo'
-New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
-Copy-Item -Path (Join-Path $publishDir '*') -Destination $stageApp -Recurse -Force
-if (Test-Path $zip) { Remove-Item $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory(
-    $stage, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-Remove-Item $stage -Recurse -Force
+foreach ($arch in $architectures) {
+    $publishDir = Join-Path $publishRoot $arch.Name
+    $zip = Join-Path $zipDir "ToDooo-$Version-$($arch.Rid).zip"
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ('todooo-stage-' + [guid]::NewGuid().ToString('N'))
+    $stageApp = Join-Path $stage 'ToDooo'
+    New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
+    Copy-Item -Path (Join-Path $publishDir '*') -Destination $stageApp -Recurse -Force
+    if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $stage, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Remove-Item -LiteralPath $stage -Recurse -Force
 
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-Set-Content -Path ($zip + '.sha256') -Value $hash -Encoding ASCII
+    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+    Set-Content -Path ($zip + '.sha256') -Value $hash -Encoding ASCII
+    Write-Host "  ZIP : $zip"
+    Write-Host ("  SIZE: {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
+    Write-Host "  SHA : $hash"
+}
 
-Write-Host ''
-Write-Host "ZIP  : $zip"
-Write-Host ("SIZE : {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
-Write-Host "SHA  : $hash"
-
-Write-Host '[7/7] Building installer (skipped when Inno Setup is absent)'
+Write-Host '[6/7] Building installers (skipped when Inno Setup is absent)'
 $iscc = @(
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe'
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 if ($iscc) {
-    & $iscc "/DAppVersion=$Version" "/DSourceDir=$publishDir" (Join-Path $root 'installer\ToDooo.iss')
-    if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+    foreach ($arch in $architectures) {
+        $sourceDir = Join-Path $publishRoot $arch.Name
+        $isccArgs = @("/DAppVersion=$Version", "/DSourceDir=$sourceDir")
+        if ($arch.Name -eq 'arm64') {
+            $isccArgs += @('/DArm64', '/DArch=arm64')
+        }
+        $isccArgs += (Join-Path $root 'installer\ToDooo.iss')
+        & $iscc @isccArgs
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $($arch.Name): $LASTEXITCODE" }
+    }
 
-    $setup = Join-Path $zipDir "ToDooo-$Version-setup.exe"
-    $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash
-    Set-Content -Path ($setup + '.sha256') -Value $setupHash -Encoding ASCII
-    Write-Host ''
-    Write-Host "SETUP: $setup"
-    Write-Host ("SIZE : {0:N1} MB" -f ((Get-Item $setup).Length / 1MB))
-    Write-Host "SHA  : $setupHash"
-} else {
-    Write-Host 'Inno Setup not found, installer skipped'
+    foreach ($setup in @(
+        (Join-Path $zipDir "ToDooo-$Version-setup.exe"),
+        (Join-Path $zipDir "ToDooo-$Version-arm64-setup.exe")
+    )) {
+        if (-not (Test-Path $setup)) { throw "Installer not produced: $setup" }
+        $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash
+        Set-Content -Path ($setup + '.sha256') -Value $setupHash -Encoding ASCII
+        Write-Host "  SETUP: $setup"
+        Write-Host ("  SIZE : {0:N1} MB" -f ((Get-Item $setup).Length / 1MB))
+        Write-Host "  SHA  : $setupHash"
+    }
+}
+else {
+    Write-Host '  Inno Setup not found, installers skipped'
+}
+
+Write-Host '[7/7] Preparing checksum manifest'
+$assets = @(
+    (Join-Path $zipDir "ToDooo-$Version-win-x64.zip"),
+    (Join-Path $zipDir "ToDooo-$Version-win-arm64.zip"),
+    (Join-Path $zipDir "ToDooo-$Version-setup.exe"),
+    (Join-Path $zipDir "ToDooo-$Version-arm64-setup.exe")
+) | Where-Object { Test-Path $_ }
+if ($assets.Count -gt 0) {
+    $lines = foreach ($asset in $assets) {
+        $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path -Leaf $asset)"
+    }
+    Set-Content -Path (Join-Path $zipDir 'SHA256SUMS.txt') -Value $lines -Encoding ASCII
 }
 
 if ($Deploy) {
+    $deploySource = Join-Path $publishRoot 'x64'
     if (-not (Test-Path $DeployDir)) { throw "Deploy dir not found: $DeployDir" }
     Write-Host "[deploy] Replacing $DeployDir"
     $running = Get-Process ToDooo -ErrorAction SilentlyContinue
@@ -145,7 +184,7 @@ if ($Deploy) {
         $running | Stop-Process -Force
         Start-Sleep -Milliseconds 500
     }
-    robocopy $publishDir $DeployDir /MIR /NFL /NDL /NJH /NJS | Out-Null
+    robocopy $deploySource $DeployDir /MIR /NFL /NDL /NJH /NJS | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     Start-Process (Join-Path $DeployDir 'ToDooo.exe')
     Write-Host '[deploy] Done'
@@ -153,7 +192,7 @@ if ($Deploy) {
 
 Write-Host ''
 Write-Host 'Next steps:'
-Write-Host "  git add -A"
+Write-Host '  git add -A'
 Write-Host "  git commit -m ""release: v$Version"""
 Write-Host "  git tag v$Version"
 Write-Host '  git push github main --tags'

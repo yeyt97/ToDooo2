@@ -27,15 +27,21 @@ public static class UpdateInstaller
                 return false;
             }
 
-            // 安装包默认装到 %LocalAppData%\Programs\ToDooo
-            var installed = Path.Combine(
+            // 新版默认装到 Programs\ToDooo2；同时识别旧安装目录，保证原地升级后仍走安装版更新。
+            var programs = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "ToDooo");
+                "Programs");
+            var current = Path.GetFullPath(dir).TrimEnd('\\');
+            foreach (var name in new[] { "ToDooo2", "ToDooo" })
+            {
+                var installed = Path.GetFullPath(Path.Combine(programs, name)).TrimEnd('\\');
+                if (string.Equals(current, installed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
 
-            return string.Equals(
-                Path.GetFullPath(dir).TrimEnd('\\'),
-                Path.GetFullPath(installed).TrimEnd('\\'),
-                StringComparison.OrdinalIgnoreCase);
+            return false;
         }
         catch
         {

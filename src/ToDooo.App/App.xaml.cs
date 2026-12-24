@@ -194,7 +194,7 @@ public partial class App : Application
 
             using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                 @"Software\Classes\AppUserModelId\" + appId);
-            key?.SetValue("DisplayName", "ToDooo");
+            key?.SetValue("DisplayName", "ToDooo2");
             if (!string.IsNullOrEmpty(displayIcon))
             {
                 key?.SetValue("DisplayIcon", displayIcon);

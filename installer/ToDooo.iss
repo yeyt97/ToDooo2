@@ -1,6 +1,7 @@
-; ToDooo per-user installer (Inno Setup 6).
-; Build: ISCC.exe /DAppVersion=1.5.0 /DSourceDir=<absolute publish dir> installer\ToDooo.iss
-; Installs into %LocalAppData%\Programs\ToDooo, so no UAC prompt.
+; ToDooo2 per-user installer (Inno Setup 6).
+; Build x64:   ISCC.exe /DAppVersion=2.0.0 /DSourceDir=<publish> installer\ToDooo.iss
+; Build ARM64: ISCC.exe /DArm64 /DArch=arm64 /DAppVersion=2.0.0 /DSourceDir=<publish> installer\ToDooo.iss
+; Installs into %LocalAppData%\Programs\ToDooo2, so no UAC prompt.
 ; User data lives in %LocalAppData%\ToDooo and is intentionally preserved on uninstall.
 
 #ifndef AppVersion
@@ -11,29 +12,39 @@
   #define SourceDir "..\out\publish"
 #endif
 
+#ifndef Arch
+  #define Arch "x64"
+#endif
+
 [Setup]
 AppId={{B7E4A1C2-3F5D-4B8E-9A61-7C2D4E9F1B03}
-AppName=ToDooo
+AppName=ToDooo2
 AppVersion={#AppVersion}
-AppVerName=ToDooo {#AppVersion}
+AppVerName=ToDooo2 {#AppVersion}
 AppPublisher=yyt
-AppPublisherURL=https://github.com/yeyt97/ToDooo
-AppSupportURL=https://github.com/yeyt97/ToDooo/issues
-AppUpdatesURL=https://github.com/yeyt97/ToDooo/releases
-DefaultDirName={localappdata}\Programs\ToDooo
-DefaultGroupName=ToDooo
+AppPublisherURL=https://github.com/yeyt97/ToDooo2
+AppSupportURL=https://github.com/yeyt97/ToDooo2/issues
+AppUpdatesURL=https://github.com/yeyt97/ToDooo2/releases
+DefaultDirName={localappdata}\Programs\ToDooo2
+DefaultGroupName=ToDooo2
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\publish
+#ifdef Arm64
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+OutputBaseFilename=ToDooo-{#AppVersion}-arm64-setup
+#else
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputBaseFilename=ToDooo-{#AppVersion}-setup
+#endif
 SetupIconFile=..\src\ToDooo.App\Assets\AppIcon.ico
 UninstallDisplayIcon={app}\ToDooo.exe
-UninstallDisplayName=ToDooo
+UninstallDisplayName=ToDooo2
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
 CloseApplicationsFilter=ToDooo.exe
 ; 装完不重启系统，也不让 Inno 自己把程序拉起来（重启由 [Run] 负责，避免拉起两份）。
@@ -117,12 +128,12 @@ Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; \
     ValueData: "{olddata};{app}\cli"; Check: NeedsAddPath('{app}\cli'); Flags: preservestringtype
 
 [Icons]
-Name: "{autoprograms}\ToDooo"; Filename: "{app}\ToDooo.exe"
-Name: "{autodesktop}\ToDooo"; Filename: "{app}\ToDooo.exe"; Tasks: desktopicon
+Name: "{autoprograms}\ToDooo2"; Filename: "{app}\ToDooo.exe"
+Name: "{autodesktop}\ToDooo2"; Filename: "{app}\ToDooo.exe"; Tasks: desktopicon
 
 [Run]
 ; 普通安装：向导最后一页勾选启动；静默安装不启动。
-Filename: "{app}\ToDooo.exe"; Description: "{cm:LaunchProgram,ToDooo}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ToDooo.exe"; Description: "{cm:LaunchProgram,ToDooo2}"; Flags: nowait postinstall skipifsilent
 ; 应用内自动更新：带 /AUTOUPDATE 时无论 silent 与否都拉起新版本。
 Filename: "{app}\ToDooo.exe"; Flags: nowait runhidden; Check: IsAutoUpdate
 

@@ -1,4 +1,4 @@
-# ToDooo
+# ToDooo2
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -43,14 +43,14 @@
 
 ## 安装
 
-- **安装版（推荐）** — 从 [Releases](https://github.com/yeyt97/ToDooo/releases) 下载 `ToDooo-<版本>-setup.exe`。按用户安装，不需要管理员权限，自动创建开始菜单快捷方式和卸载项。
-- **便携版** — 下载 `ToDooo-<版本>-win-x64.zip`，解压到任意目录运行 `ToDooo.exe`。
+- **安装版（推荐）** — 从 [Releases](https://github.com/yeyt97/ToDooo2/releases) 下载 `ToDooo-<版本>-setup.exe`（x64）或 `ToDooo-<版本>-arm64-setup.exe`（ARM64）。按用户安装，不需要管理员权限，自动创建开始菜单快捷方式和卸载项。
+- **便携版** — x64 下载 `ToDooo-<版本>-win-x64.zip`，ARM64 下载 `ToDooo-<版本>-win-arm64.zip`，解压到任意目录运行 `ToDooo.exe`。
 
-两种形式共用 `%LocalAppData%\ToDooo`，重装或覆盖文件都不会丢失待办、设置和日历缓存。目前安装包未做代码签名，首次运行可能被 SmartScreen 拦一次，点「更多信息 → 仍要运行」即可。
+两种形式共用 `%LocalAppData%\ToDooo`，重装或覆盖文件都不会丢失待办、设置和日历缓存。应用内更新会从 `yeyt97/ToDooo2` 的最新 Release 下载对应架构的安装包或便携包。目前安装包未做代码签名，首次运行可能被 SmartScreen 拦一次，点「更多信息 → 仍要运行」即可。
 
 ## 运行与构建环境
 
-- **运行环境**：Windows 11 22H2（22621）及以上，`x64`
+- **运行环境**：Windows 11 22H2（22621）及以上，支持 `x64` 与 `ARM64`
 - **从源码构建**：[.NET 11 SDK](https://dotnet.microsoft.com/) 及 Windows App SDK 工作负载
 
 日历功能需要账户开启双重认证，才能生成应用专用密码。
@@ -65,10 +65,11 @@ dotnet build src/ToDooo.App/ToDooo.csproj -p:Platform=x64
 dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
 
 # 发布自包含 Release 版（终端用户无需安装 .NET 运行时）
-dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 -p:WindowsAppSDKSelfContained=true
 
-# 一步发版：改版本号（csproj + manifest）、跑测试、发布、打 ZIP 和安装包
-pwsh scripts/release.ps1 -Version 1.6.0
+# 一步发版：改版本号、跑测试、发布 x64/ARM64、打 ZIP 和安装包
+pwsh scripts/release.ps1 -Version 2.0.0
 ```
 
 真实 iCloud 测试默认跳过，只有同时设置两个环境变量才会运行：

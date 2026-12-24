@@ -528,7 +528,51 @@
                     VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                     <StackPanel Margin="0,0,12,0">
 
-                        <!--  开机自启  -->                        <Border Style="{StaticResource SettingCard}">
+                        <!--  iCloud 连接信息：提醒事项与日历共用同一个账号  -->
+                        <Border x:Name="AccountCard" Style="{StaticResource SettingCard}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse
+                                        x:Name="AccountStatusDot"
+                                        Width="9"
+                                        Height="9"
+                                        VerticalAlignment="Center"
+                                        Fill="{ThemeResource AccentBrush}" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Style="{StaticResource LabelText}" Text="连接信息" />
+                                        <TextBlock x:Name="AccountStatusText" Style="{StaticResource HintText}" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource HintText}"
+                                        Text="提醒事项和日历共用这个 iCloud 账号，自动双向同步。" />
+                                    <Button
+                                        x:Name="SwitchAccountButton"
+                                        Grid.Column="1"
+                                        Click="SwitchAccount_Click"
+                                        Content="切换账号" />
+                                    <Button
+                                        x:Name="SignOutButton"
+                                        Grid.Column="2"
+                                        Click="SignOut_Click"
+                                        Content="退出账号" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!--  开机自启  -->
+                        <Border Style="{StaticResource SettingCard}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -645,96 +689,6 @@
                             </StackPanel>
                         </Border>
 
-                        <!--  数据  -->
-                        <Border Style="{StaticResource SettingCard}">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="数据与备份" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="管理本机数据和备份副本。" />
-                                    </StackPanel>
-                                    <Button x:Name="OpenFolderButton" Grid.Column="1" VerticalAlignment="Center"
-                                        Click="OpenFolderButton_Click" Content="打开数据文件夹" />
-                                </Grid>
-                                <Border Height="1" Background="{ThemeResource DividerBrush}" />
-                                <StackPanel Spacing="3">
-                                    <TextBlock
-                                        Style="{StaticResource HintText}"
-                                        Text="每个目录最多保留当前数据的 30 份备份。备份 ZIP 可能包含同步凭据，请妥善保管，不要公开分享。" />
-                                </StackPanel>
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="自动备份" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="ToDooo 运行时按间隔备份，收起到托盘时也有效。" />
-                                    </StackPanel>
-                                    <ToggleSwitch
-                                        x:Name="AutomaticBackupToggle"
-                                        Grid.Column="1"
-                                        MinWidth="0"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.Name="自动备份"
-                                        OffContent="关闭"
-                                        OnContent="开启"
-                                        Toggled="AutomaticBackupToggle_Toggled" />
-                                </Grid>
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource LabelText}" Text="备份间隔" />
-                                    <ComboBox
-                                        x:Name="BackupIntervalBox"
-                                        Grid.Column="1"
-                                        MinWidth="120"
-                                        AutomationProperties.Name="备份间隔"
-                                        SelectionChanged="BackupIntervalBox_SelectionChanged">
-                                        <ComboBoxItem Content="1 小时" />
-                                        <ComboBoxItem Content="6 小时" />
-                                        <ComboBoxItem Content="24 小时" />
-                                    </ComboBox>
-                                </Grid>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="备份目录" />
-                                    <TextBlock
-                                        x:Name="BackupDirectoryText"
-                                        IsTextSelectionEnabled="True"
-                                        Style="{StaticResource HintText}" />
-                                </StackPanel>
-                                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                    <Button
-                                        x:Name="PickBackupDirectoryButton"
-                                        Click="PickBackupDirectoryButton_Click"
-                                        Content="选择目录…" />
-                                    <Button
-                                        x:Name="ResetBackupDirectoryButton"
-                                        Click="ResetBackupDirectoryButton_Click"
-                                        Content="恢复默认目录" />
-                                    <Button
-                                        x:Name="OpenBackupDirectoryButton"
-                                        Click="OpenBackupDirectoryButton_Click"
-                                        Content="打开备份目录" />
-                                    <Button
-                                        x:Name="RunBackupButton"
-                                        Click="RunBackupButton_Click"
-                                        Content="立即备份" />
-                                </controls:WrapPanel>
-                                <TextBlock
-                                    x:Name="BackupStatusText"
-                                    AutomationProperties.LiveSetting="Polite"
-                                    IsTextSelectionEnabled="True"
-                                    Style="{StaticResource HintText}" />
-                            </StackPanel>
-                        </Border>
-
                     </StackPanel>
                 </ScrollViewer>
 
@@ -752,7 +706,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="默认标签" />
+                                    <TextBlock Style="{StaticResource LabelText}" Text="默认视图" />
                                     <TextBlock Style="{StaticResource HintText}" Text="启动后主窗口默认停在哪一栏。" />
                                 </StackPanel>
                                 <ComboBox
@@ -760,7 +714,7 @@
                                     Grid.Column="1"
                                     Width="170"
                                     VerticalAlignment="Center"
-                                    AutomationProperties.Name="默认标签"
+                                    AutomationProperties.Name="默认视图"
                                     SelectionChanged="DefaultTabBox_SelectionChanged">
                                     <ComboBoxItem Content="全部" />
                                     <ComboBoxItem Content="进行中" />
@@ -1114,155 +1068,6 @@
                             </StackPanel>
                         </Border>
 
-                        <!--  日历始终复用待办的 iCloud 会话  -->
-                        <StackPanel x:Name="CalendarOnlinePanel" Spacing="0">
-                        <!--  连接状态：一眼看出连没连上、用的哪个账号  -->
-                        <Border x:Name="CalendarCard" Style="{StaticResource SettingCard}">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Ellipse
-                                    x:Name="CalendarStatusDot"
-                                    Width="9"
-                                    Height="9"
-                                    VerticalAlignment="Center"
-                                    Fill="{ThemeResource TextMutedBrush}" />
-                                <StackPanel Grid.Column="1" Spacing="2">
-                                    <TextBlock
-                                        x:Name="CalendarHeadlineText"
-                                        Style="{StaticResource LabelText}"
-                                        Text="iCloud 日历尚未连接" />
-                                    <TextBlock
-                                        x:Name="CalendarStatusText"
-                                        Style="{StaticResource HintText}" />
-                                </StackPanel>
-                                <Button
-                                    x:Name="CalendarClearButton"
-                                    Grid.Column="2"
-                                    VerticalAlignment="Center"
-                                    Click="CalendarClear_Click"
-                                    Content="注销"
-                                    Visibility="Collapsed"
-                                    ToolTipService.ToolTip="退出该 Apple 账户，清除本机保存的应用专用密码" />
-                            </Grid>
-                        </Border>
-
-                        <!--  未连接时显示教程：应用专用密码是什么、去哪拿  -->
-                        <StackPanel
-                            x:Name="CalendarSetupPanel"
-                            Spacing="0"
-                            Visibility="Collapsed">
-                            <Border Style="{StaticResource SettingCard}">
-                                <StackPanel Spacing="10">
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border
-                                            Width="22"
-                                            Height="22"
-                                            CornerRadius="11"
-                                            Background="{ThemeResource AccentBrush}">
-                                            <TextBlock
-                                                HorizontalAlignment="Center"
-                                                VerticalAlignment="Center"
-                                                FontSize="12"
-                                                FontWeight="SemiBold"
-                                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                Text="1" />
-                                        </Border>
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            Style="{StaticResource LabelText}"
-                                            Text="生成应用专用密码" />
-                                    </Grid>
-                                    <TextBlock Style="{StaticResource HintText}" Text="iCloud 不接受 Apple 账户的登录密码，第三方应用要用单独生成的「应用专用密码」。下面三步大约两分钟。" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="用浏览器打开 account.apple.com 并登录 Apple 账户。" />
-                                    <Button
-                                        HorizontalAlignment="Left"
-                                        Click="OpenAppleAccount_Click"
-                                        Content="打开 account.apple.com" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="登录后进入「登录和安全」，选择「App 专用密码」。" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="点「生成 App 专用密码」，名称随便填（例如 ToDooo），会得到一串 xxxx-xxxx-xxxx-xxxx。" />
-                                    <Grid ColumnSpacing="6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <FontIcon
-                                            FontSize="12"
-                                            VerticalAlignment="Top"
-                                            Margin="0,2,0,0"
-                                            Foreground="{ThemeResource TextMutedBrush}"
-                                            Glyph="&#xE7BA;" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Style="{StaticResource HintText}"
-                                            Text="这串密码只显示一次，先复制下来。如果看不到「App 专用密码」，是账户没开双重认证：在同一个「登录和安全」页面里先打开它。" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                        </StackPanel>
-
-                        <!--  账号表单：只在未连接时出现，已连接后由状态卡的「注销」重新唤出  -->
-                        <Border
-                            x:Name="CalendarFormCard"
-                            Style="{StaticResource SettingCard}"
-                            Visibility="Collapsed">
-                            <StackPanel Spacing="10">
-                                <Grid x:Name="CalendarFormStepHeader" ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border
-                                        Width="22"
-                                        Height="22"
-                                        CornerRadius="11"
-                                        Background="{ThemeResource AccentBrush}">
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            FontSize="12"
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                            Text="2" />
-                                    </Border>
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        VerticalAlignment="Center"
-                                        Style="{StaticResource LabelText}"
-                                        Text="填入账号和密码" />
-                                </Grid>
-                                <TextBox
-                                    x:Name="AppleIdBox"
-                                    PlaceholderText="Apple ID（邮箱）"
-                                    AutomationProperties.Name="Apple ID" />
-                                <PasswordBox
-                                    x:Name="AppPasswordBox"
-                                    PlaceholderText="应用专用密码"
-                                    AutomationProperties.Name="应用专用密码" />
-                                <Grid ColumnSpacing="8">
-                                    <Button
-                                        x:Name="CalendarSaveButton"
-                                        HorizontalAlignment="Stretch"
-                                        Click="CalendarSave_Click"
-                                        Content="保存并连接" />
-                                </Grid>
-                                <TextBlock
-                                    x:Name="CalendarPasswordHint"
-                                    Style="{StaticResource HintText}"
-                                    Text="修改 Apple 账户主密码后，应用专用密码会全部失效，需要重新生成一个填在这里。" />
-                            </StackPanel>
-                        </Border>
-
-
                         <!--  同步：自动刷新、上次同步、手动刷新合在一张卡片  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="12">
@@ -1311,7 +1116,6 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
-                        </StackPanel>
 
                         <!--  iCloud 日历：只控制显示，不在本机新建日历  -->
                         <Border Style="{StaticResource SettingCard}">
@@ -1515,7 +1319,7 @@
                                 </Grid>
                                 <TextBlock Style="{StaticResource HintText}" IsTextSelectionEnabled="True"
                                     FontFamily="Consolas" FontSize="12"
-                                    Text="npx skills add yeyt97/ToDooo" />
+                                    Text="npx skills add yeyt97/ToDooo2" />
                             </StackPanel>
                         </Border>
 
@@ -1567,7 +1371,7 @@
                                     <TextBlock x:Name="AboutText" Style="{StaticResource HintText}" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource HintText}"
-                                    Text="ToDooo 是一款 Windows 桌面应用，把待办、日历和便签放在手边。待办和便签保存在本机；日历可离线使用，也可选择与 iCloud 双向同步。" />
+                                    Text="ToDooo 是一款 Windows 桌面应用，把待办、日历和便签放在手边。提醒事项与日历通过同一个 iCloud 账号双向同步，便签保存在本机。" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingCard}">
@@ -1591,10 +1395,10 @@
                                 <TextBlock Style="{StaticResource LabelText}" Text="开源项目" />
                                 <TextBlock Style="{StaticResource HintText}" Text="ToDooo 基于 WinUI 3 构建，采用 MIT 许可证。可以在 GitHub 查看源码、浏览更新记录或反馈问题。" />
                                 <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
-                                    <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/yeyt97/ToDooo" />
-                                    <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/yeyt97/ToDooo/releases" />
-                                    <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/yeyt97/ToDooo/issues" />
-                                    <HyperlinkButton Content="MIT 许可证" NavigateUri="https://github.com/yeyt97/ToDooo/blob/main/LICENSE" />
+                                    <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/yeyt97/ToDooo2" />
+                                    <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/yeyt97/ToDooo2/releases" />
+                                    <HyperlinkButton Content="反馈问题" NavigateUri="https://github.com/yeyt97/ToDooo2/issues" />
+                                    <HyperlinkButton Content="MIT 许可证" NavigateUri="https://github.com/yeyt97/ToDooo2/blob/main/LICENSE" />
                                 </controls:WrapPanel>
                                 <TextBlock Style="{StaticResource HintText}" Text="© 2026 yyt" />
                             </StackPanel>

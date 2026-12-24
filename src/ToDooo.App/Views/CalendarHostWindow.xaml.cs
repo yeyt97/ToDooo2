@@ -39,6 +39,9 @@ public sealed partial class CalendarHostWindow : Window
     private bool _dragMovePending;
     private NativeMethods.POINT _dragPendingCursor;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragMoveTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _displayChangeTimer;
+    private int _displayChangePassesRemaining;
+    private int _observedDpi;
     private readonly Action<int, int> _touchDragMove;
 
     private int _resizeHit;
@@ -70,6 +73,7 @@ public sealed partial class CalendarHostWindow : Window
         _appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(_hwnd));
 
         ConfigureWindow(ownerHwnd);
+        _observedDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
 
         ElementCompositionPreview.SetIsTranslationEnabled(CalendarPane, true);
         var hostVisual = ElementCompositionPreview.GetElementVisual(ContentHost);
@@ -447,6 +451,53 @@ public sealed partial class CalendarHostWindow : Window
             }
         }
 
+        if (msg == NativeMethods.WM_DPICHANGED)
+        {
+            var newDpi = (int)(wParam.ToInt64() & 0xFFFF);
+            var scale = newDpi / 96.0;
+            _observedDpi = newDpi;
+            var suggested = System.Runtime.InteropServices.Marshal
+                .PtrToStructure<NativeMethods.RECT>(lParam);
+            if (_manualMaximized)
+            {
+                var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, area.X, area.Y, area.Width, area.Height,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+            else
+            {
+                var fitted = FitRectToWorkArea(suggested, scale);
+                NativeMethods.SetWindowPos(
+                    _hwnd, IntPtr.Zero, fitted.Left, fitted.Top,
+                    fitted.Right - fitted.Left, fitted.Bottom - fitted.Top,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_dragging && NativeMethods.GetCursorPos(out var dragCursor) &&
+                    NativeMethods.GetWindowRect(_hwnd, out var dragRect))
+                {
+                    _dragStartRect = dragRect;
+                    _dragStartCursor = dragCursor;
+                }
+
+                if (_resizeHit != 0 && NativeMethods.GetCursorPos(out var resizeCursor) &&
+                    NativeMethods.GetWindowRect(_hwnd, out var resizeRect))
+                {
+                    _resizeStartRect = resizeRect;
+                    _resizeStartCursor = resizeCursor;
+                }
+
+                ScheduleDisplayChangeAdaptation();
+            });
+        }
+        else if (msg == NativeMethods.WM_DISPLAYCHANGE)
+        {
+            DispatcherQueue.TryEnqueue(ScheduleDisplayChangeAdaptation);
+        }
+
         // 还原时不光要退出最小化，还要把任务栏位置还掉。AppWindow.Changed 对这种窗口
         // 不会报 presenter 变化（只在尺寸变化时来一次），所以直接听 WM_SIZE。
         if (msg == NativeMethods.WM_SIZE)
@@ -465,6 +516,142 @@ public sealed partial class CalendarHostWindow : Window
         }
 
         return NativeMethods.DefSubclassProc(hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>
+    /// RDP 动态改分辨率时工作区可能比 WM_DISPLAYCHANGE 晚更新；立即适配后再延迟复核几次。
+    /// </summary>
+    private void ScheduleDisplayChangeAdaptation()
+    {
+        AdaptToDisplayChange();
+
+        _displayChangePassesRemaining = 3;
+        if (_displayChangeTimer is null)
+        {
+            _displayChangeTimer = DispatcherQueue.CreateTimer();
+            _displayChangeTimer.Interval = TimeSpan.FromMilliseconds(180);
+            _displayChangeTimer.IsRepeating = true;
+            _displayChangeTimer.Tick += (sender, _) =>
+            {
+                AdaptToDisplayChange();
+                if (--_displayChangePassesRemaining <= 0)
+                {
+                    sender.Stop();
+                }
+            };
+        }
+
+        _displayChangeTimer.Stop();
+        _displayChangeTimer.Start();
+    }
+
+    /// <summary>显示器切换/分辨率变化后把日历窗口收进最近的显示器工作区，不要求用户先拖动。</summary>
+    public void AdaptToDisplayChange()
+    {
+        if (_hwnd == IntPtr.Zero || NativeMethods.IsIconic(_hwnd))
+        {
+            return;
+        }
+
+        if (_manualMaximized)
+        {
+            var maximizedArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+            NativeMethods.SetWindowPos(
+                _hwnd, IntPtr.Zero, maximizedArea.X, maximizedArea.Y, maximizedArea.Width, maximizedArea.Height,
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            FitRestoreRectToDisplay(maximizedArea);
+            return;
+        }
+
+        if (_dragging || _resizeHit != 0 || Helpers.WindowDragHelper.IsTouchDragActive(_hwnd) ||
+            !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        {
+            return;
+        }
+
+        var currentDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (currentDpi <= 0)
+        {
+            return;
+        }
+
+        var target = rect;
+        if (_observedDpi > 0 && currentDpi != _observedDpi)
+        {
+            // 远程桌面切换 DPI 时可能没有 WM_DPICHANGED，按新旧 DPI 补一次等比例缩放。
+            var ratio = (double)currentDpi / _observedDpi;
+            var width = Math.Max(1, (int)Math.Round((rect.Right - rect.Left) * ratio));
+            var height = Math.Max(1, (int)Math.Round((rect.Bottom - rect.Top) * ratio));
+            var left = rect.Left + (rect.Right - rect.Left - width) / 2;
+            var top = rect.Top + (rect.Bottom - rect.Top - height) / 2;
+            target = new NativeMethods.RECT
+            {
+                Left = left,
+                Top = top,
+                Right = left + width,
+                Bottom = top + height,
+            };
+        }
+
+        var scale = currentDpi / 96.0;
+        var fitted = FitRectToWorkArea(target, scale);
+        _observedDpi = currentDpi;
+        if (fitted.Left == rect.Left && fitted.Top == rect.Top &&
+            fitted.Right == rect.Right && fitted.Bottom == rect.Bottom)
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            _hwnd, IntPtr.Zero, fitted.Left, fitted.Top,
+            fitted.Right - fitted.Left, fitted.Bottom - fitted.Top,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        SaveCalendarPosition();
+        SaveCalendarSize();
+    }
+
+    private void FitRestoreRectToDisplay(RectInt32 area)
+    {
+        var width = _restoreRect.Right - _restoreRect.Left;
+        var height = _restoreRect.Bottom - _restoreRect.Top;
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var fitWidth = Math.Min(width, area.Width);
+        var fitHeight = Math.Min(height, area.Height);
+        var left = Math.Clamp(_restoreRect.Left, area.X, area.X + Math.Max(0, area.Width - fitWidth));
+        var top = Math.Clamp(_restoreRect.Top, area.Y, area.Y + Math.Max(0, area.Height - fitHeight));
+        _restoreRect = new NativeMethods.RECT
+        {
+            Left = left,
+            Top = top,
+            Right = left + fitWidth,
+            Bottom = top + fitHeight,
+        };
+    }
+
+    private static NativeMethods.RECT FitRectToWorkArea(NativeMethods.RECT rect, double scale)
+    {
+        var width = Math.Max(1, rect.Right - rect.Left);
+        var height = Math.Max(1, rect.Bottom - rect.Top);
+        var area = DisplayArea.GetFromPoint(
+            new PointInt32(rect.Left + width / 2, rect.Top + height / 2),
+            DisplayAreaFallback.Nearest).WorkArea;
+        var minWidth = Math.Min((int)Math.Round(MinCollapsedLogicalWidth * scale), Math.Max(1, area.Width));
+        var minHeight = Math.Min((int)Math.Round(MinLogicalHeight * scale), Math.Max(1, area.Height));
+        var fitWidth = Math.Clamp(width, minWidth, Math.Max(1, area.Width));
+        var fitHeight = Math.Clamp(height, minHeight, Math.Max(1, area.Height));
+        var left = Math.Clamp(rect.Left, area.X, area.X + Math.Max(0, area.Width - fitWidth));
+        var top = Math.Clamp(rect.Top, area.Y, area.Y + Math.Max(0, area.Height - fitHeight));
+        return new NativeMethods.RECT
+        {
+            Left = left,
+            Top = top,
+            Right = left + fitWidth,
+            Bottom = top + fitHeight,
+        };
     }
 
     private void ToggleMaximize()
@@ -878,6 +1065,7 @@ public sealed partial class CalendarHostWindow : Window
     {
         if (Helpers.WindowDragHelper.TryEndTouchDrag(_hwnd, e))
         {
+            AdaptAfterDragIfDpiChanged();
             SaveCalendarPosition();
             return;
         }
@@ -889,6 +1077,7 @@ public sealed partial class CalendarHostWindow : Window
 
         _dragging = false;
         FlushPendingMouseDrag();
+        AdaptAfterDragIfDpiChanged();
         Root.ReleasePointerCapture(e.Pointer);
         SaveCalendarPosition();
         e.Handled = true;
@@ -904,6 +1093,16 @@ public sealed partial class CalendarHostWindow : Window
         }
 
         _dragging = false;
+        AdaptAfterDragIfDpiChanged();
+    }
+
+    private void AdaptAfterDragIfDpiChanged()
+    {
+        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi > 0 && _observedDpi > 0 && dpi != _observedDpi)
+        {
+            AdaptToDisplayChange();
+        }
     }
 
     private void Root_PointerEntered(object sender, PointerRoutedEventArgs e)

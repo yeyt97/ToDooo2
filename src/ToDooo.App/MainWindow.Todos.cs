@@ -647,25 +647,6 @@ public sealed partial class MainWindow : Window
         item.SubtaskAddActive = false;
     }
 
-    private void SubtaskQuickAdd_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { DataContext: TodoItem item })
-        {
-            StartSubtaskAdd(item);
-        }
-    }
-
-    private static void SetSubtaskQuickAddHover(Border card, bool hovered)
-    {
-        if (FindTaggedChild<Button>(card, "SubtaskQuickAddButton") is not { } button)
-        {
-            return;
-        }
-
-        button.Opacity = hovered ? 1 : 0;
-        button.IsHitTestVisible = hovered;
-    }
-
     private void RowAddSubtask_Click(object sender, RoutedEventArgs e)
     {
         if (_menuItem is { } item)
@@ -1190,8 +1171,6 @@ public sealed partial class MainWindow : Window
         }
 
         card.Background = (Brush)Application.Current.Resources["ItemCardHoverBrush"];
-
-        SetSubtaskQuickAddHover(card, true);
     }
 
     private void TodoCard_PointerExited(object sender, PointerRoutedEventArgs e)
@@ -1202,9 +1181,6 @@ public sealed partial class MainWindow : Window
         }
 
         card.ClearValue(Border.BackgroundProperty);
-
-
-        SetSubtaskQuickAddHover(card, false);
     }
 
     private static T? FindTaggedChild<T>(DependencyObject root, string tag) where T : FrameworkElement

@@ -28,11 +28,19 @@ public sealed class AppSettings
 
     public int? WindowY { get; set; }
 
-    /// <summary>窗口宽度（物理像素）。0 表示从未保存过，启动时按默认逻辑尺寸换算。</summary>
+    /// <summary>窗口宽度（保存时的物理像素）。0 表示从未保存过，启动时按默认逻辑尺寸换算。</summary>
     public int WindowWidth { get; set; }
 
-    /// <summary>窗口高度（物理像素）。0 表示从未保存过，启动时按默认逻辑尺寸换算。</summary>
+    /// <summary>窗口高度（保存时的物理像素）。0 表示从未保存过，启动时按默认逻辑尺寸换算。</summary>
     public int WindowHeight { get; set; }
+
+    /// <summary>保存窗口尺寸时的窗口 DPI；0 表示旧版本设置，无法按 DPI 换算。</summary>
+    public int WindowDpi { get; set; }
+
+    /// <summary>用户实际选定的窗口逻辑尺寸；跨 DPI 切换时只按它换算物理像素，不被系统临时夹取覆盖。</summary>
+    public int WindowLogicalWidth { get; set; }
+
+    public int WindowLogicalHeight { get; set; }
 
     /// <summary>待办编辑窗上次被用户拖到的尺寸（逻辑像素）；为 0 则用默认尺寸。</summary>
     public int TodoEditorWidth { get; set; }
@@ -48,12 +56,6 @@ public sealed class AppSettings
 
     /// <summary>启动应用时自动打开日历窗口（无视上次退出前是否收起）。</summary>
     public bool CalendarOpenOnStartup { get; set; }
-
-    public bool AutomaticBackupEnabled { get; set; }
-
-    public int BackupIntervalHours { get; set; } = 24;
-
-    public string BackupDirectory { get; set; } = string.Empty;
 
     public bool CalendarTrayEnabled { get; set; }
 
@@ -87,6 +89,9 @@ public sealed class AppSettings
 
     /// <summary>日历里是否显示本地待办；关闭后只显示 iCloud 日程。</summary>
     public bool CalendarShowTodos { get; set; } = true;
+
+    /// <summary>仅在日历里隐藏的提醒列表 ID，与主窗口的列表显示设置互不影响。</summary>
+    public List<string> CalendarHiddenTodoListIds { get; set; } = new();
 
     /// <summary>日历条目基准字号（8–16，默认 12）。</summary>
     public double CalendarFontSize { get; set; } = 12.0;

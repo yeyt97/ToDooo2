@@ -10,7 +10,9 @@ public sealed partial class MainWindow
 {
     private void TodoTitle_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (!HasMultiSelection && sender is TextBlock { DataContext: TodoItem item } title)
+        if (!HasMultiSelection &&
+            sender is FrameworkElement { DataContext: TodoItem item } host &&
+            FindTaggedChild<TextBlock>(host, "TaskTitleText") is { } title)
         {
             e.Handled = true;
             InlineTitleEditor.Start(title, value => ViewModel.Rename(item, value));
@@ -19,7 +21,9 @@ public sealed partial class MainWindow
 
     private void SubtaskTitle_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (!HasMultiSelection && sender is TextBlock { DataContext: SubtaskItem subtask } title &&
+        if (!HasMultiSelection &&
+            sender is FrameworkElement { DataContext: SubtaskItem subtask } host &&
+            FindTaggedChild<TextBlock>(host, "SubtaskTitleText") is { } title &&
             FindOwnerTodo(title) is { } owner)
         {
             e.Handled = true;

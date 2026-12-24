@@ -36,7 +36,12 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly List<TodoItem> _all = new();
     private readonly HashSet<string> _collapsedCloudListIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _hiddenCloudListIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<TodoItem, IDisposable> _delayedRemovals = new();
+    private readonly HashSet<TodoItem> _recentlyCompleted = new();
+    private readonly Action<Action> _dispatch;
+    private readonly Func<TimeSpan, Action, IDisposable> _scheduleRemoval;
     private string _selectedCloudListId = string.Empty;
+    private static readonly TimeSpan CompletedRemovalDelay = TimeSpan.FromSeconds(3);
 
     [ObservableProperty]
     private int activeCount;
@@ -58,9 +63,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>智能视图只在未完成类视图里有意义，「已完成」里一律不应用。</summary>
     public bool IsDoneView => Filter == TodoFilter.Done;
 
-    public MainViewModel(TodoRepository repository)
+    public MainViewModel(
+        TodoRepository repository,
+        Action<Action>? dispatch = null,
+        Func<TimeSpan, Action, IDisposable>? scheduleRemoval = null)
     {
         _repository = repository;
+        _dispatch = dispatch ?? (action => action());
+        _scheduleRemoval = scheduleRemoval ?? ScheduleRemoval;
     }
 
     public ObservableCollection<TodoItem> Items { get; } = new BulkObservableCollection<TodoItem>();
@@ -187,6 +197,7 @@ public sealed partial class MainViewModel : ObservableObject
                     Color = info.Color,
                     Rank = info.Rank,
                     IsSelected = info.Id == selected,
+                    Count = _all.Count(item => !item.IsDone && item.CloudListId == info.Id),
                 });
             }
         }
@@ -372,6 +383,12 @@ public sealed partial class MainViewModel : ObservableObject
         _ => "新建待办",
     };
 
+    /// <summary>搜索无结果时不显示右下角的新建按钮，避免和「清空搜索」抢注意力。</summary>
+    public bool ShowFloatingAdd => !(IsEmpty && EmptyState == EmptyReason.Search);
+
+    /// <summary>搜索无结果时空状态不再给操作按钮，避免出现「新建待办」。</summary>
+    public bool ShowEmptyAction => EmptyState != EmptyReason.Search;
+
     /// <summary>清掉所有筛选条件，回到「全部」。</summary>
     public void ClearFilters()
     {
@@ -421,6 +438,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void Load()
     {
+        CancelAllDelayedRemovals();
         _all.Clear();
         _all.AddRange(_repository.GetAll());
         ApplyFilter();
@@ -512,16 +530,47 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public void AddItem(TodoItem item, bool revealInList)
     {
+        if (!QueueAddItem(item))
+        {
+            return;
+        }
+
+        CommitQueuedItem(item, revealInList);
+    }
+
+    /// <summary>
+    /// 先把新待办写入仓库并排队同步，但暂不放进可见列表；
+    /// 云端同步完成后由界面调用 <see cref="CommitQueuedItem"/> 再显示。
+    /// </summary>
+    public bool QueueAddItem(TodoItem item)
+    {
         item.Title = item.Title.Trim();
         if (item.Title.Length == 0)
         {
-            return;
+            return false;
         }
 
         item.SortOrder = NextTopOrder();
         item.CreatedAt = DateTime.Now;
         _repository.Add(item);
-        _all.Add(item);
+        return true;
+    }
+
+    /// <summary>把已经写入仓库、但尚未显示的条目加入视图模型。</summary>
+    public void CommitQueuedItem(TodoItem item, bool revealInList = true)
+    {
+        var existing = item.Id != 0
+            ? _all.FirstOrDefault(candidate => candidate.Id == item.Id)
+            : null;
+        if (existing is null)
+        {
+            _all.Add(item);
+        }
+        else
+        {
+            existing.SyncFrom(item);
+            item = existing;
+        }
 
         if (revealInList)
         {
@@ -556,6 +605,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        var wasVisible = Items.Contains(item);
+        CancelDelayedRemoval(item);
         item.IsDone = done;
         item.CompletedAt = done ? DateTime.Now : null;
         item.SnoozeUntil = null;
@@ -584,6 +635,17 @@ public sealed partial class MainViewModel : ObservableObject
             _repository.Add(next);
             _all.Add(next);
             SyncVisible(next);
+        }
+
+        // 勾选后即将从当前视图消失时，先保留 3 秒，避免卡片突然闪没；
+        // 这期间再次取消勾选会取消移除，卡片保持在原位。
+        if (done && wasVisible && !Matches(item))
+        {
+            KeepCompletedVisibleBriefly(item);
+            UpdateListHeaders(Items.ToList());
+            RefreshCounts();
+            NotifyDataChanged();
+            return;
         }
 
         // 原地增删或按完成状态重排位置：勾选完成自动沉底，取消完成浮回原序。
@@ -646,6 +708,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public TodoItem Delete(TodoItem item)
     {
+        CancelDelayedRemoval(item);
         _repository.Delete(item.Id);
         _all.Remove(item);
         Items.Remove(item);
@@ -663,6 +726,7 @@ public sealed partial class MainViewModel : ObservableObject
             return removed;
         }
 
+        CancelAllDelayedRemovals();
         _repository.ClearCompleted();
         _all.RemoveAll(item => item.IsDone);
         ApplyFilter();
@@ -1722,7 +1786,14 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveCount = _all.Count(item => !item.IsDone);
         ImportantCount = _all.Count(item => item.IsImportant && !item.IsDone);
         DoneCount = _all.Count(item => item.IsDone);
+        foreach (var tab in CloudTabs)
+        {
+            tab.Count = _all.Count(item => !item.IsDone && item.CloudListId == tab.Id);
+        }
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(ShowFloatingAdd));
+        OnPropertyChanged(nameof(ShowEmptyAction));
+        OnPropertyChanged(nameof(EmptyActionText));
         OnPropertyChanged(nameof(EmptyTitle));
         OnPropertyChanged(nameof(EmptyDescription));
         OnPropertyChanged(nameof(HasCompleted));
@@ -1731,10 +1802,10 @@ public sealed partial class MainViewModel : ObservableObject
         NotifySubtaskExpansionChanged();
     }
 
-    private bool MatchesSmartView(TodoItem item)
+    private bool MatchesSmartView(TodoItem item, bool allowCompleted)
     {
         // 智能视图只看未完成的；已完成的不再占日期。
-        if (item.IsDone)
+        if (item.IsDone && !allowCompleted)
         {
             return false;
         }
@@ -1744,6 +1815,24 @@ public sealed partial class MainViewModel : ObservableObject
         var view = (SmartView)SelectedSmartView;
         return MatchesSmartViewDate(item.DueAt, view, now, today) ||
             item.Subtasks.Any(subtask => !subtask.IsDone && MatchesSmartViewDate(subtask.DueAt, view, now, today));
+    }
+
+    /// <summary>某个智能视图在当前列表标签下的未完成任务数，用于胶囊后面的数字。</summary>
+    public int CountSmartView(SmartView view)
+    {
+        var now = Clock();
+        var today = now.Date;
+        return _all.Count(item =>
+            !item.IsDone &&
+            MatchesSmartViewScope(item) &&
+            (MatchesSmartViewDate(item.DueAt, view, now, today) ||
+             item.Subtasks.Any(subtask => !subtask.IsDone && MatchesSmartViewDate(subtask.DueAt, view, now, today))));
+    }
+
+    private bool MatchesSmartViewScope(TodoItem item)
+    {
+        return !(GroupItemsByList && item.CloudListId.Length > 0 &&
+            _hiddenCloudListIds.Contains(item.CloudListId));
     }
 
     private static bool MatchesSmartViewDate(DateTime? dueAt, SmartView view, DateTime now, DateTime today) => view switch
@@ -1761,7 +1850,10 @@ public sealed partial class MainViewModel : ObservableObject
     private static DateTime WeekStart(DateTime day) =>
         day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
 
-    private bool Matches(TodoItem item)
+    private bool Matches(TodoItem item) =>
+        Matches(item, _recentlyCompleted.Contains(item));
+
+    private bool Matches(TodoItem item, bool allowCompleted)
     {
         if (TabbedListMode && _selectedCloudListId.Length > 0 &&
             item.CloudListId != _selectedCloudListId)
@@ -1775,7 +1867,7 @@ public sealed partial class MainViewModel : ObservableObject
             return false;
         }
 
-        if (_hideCompleted && item.IsDone) return false;
+        if (_hideCompleted && item.IsDone && !allowCompleted) return false;
         if (_searchQuery.Length > 0 &&
             !item.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) &&
             !item.Note.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) &&
@@ -1792,18 +1884,91 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         // 智能视图只在未完成类视图里生效；「已完成」里不参与筛选。
-        if (Filter != TodoFilter.Done && SelectedSmartView >= 0 && !MatchesSmartView(item))
+        if (Filter != TodoFilter.Done && SelectedSmartView >= 0 && !MatchesSmartView(item, allowCompleted))
         {
             return false;
         }
 
         return Filter switch
         {
-            TodoFilter.Active => !item.IsDone,
-            TodoFilter.Important => item.IsImportant && !item.IsDone,
+            TodoFilter.Active => !item.IsDone || allowCompleted,
+            TodoFilter.Important => item.IsImportant && (!item.IsDone || allowCompleted),
             TodoFilter.Done => item.IsDone && MatchesDoneRange(item),
             _ => true,
         };
+    }
+
+    private void KeepCompletedVisibleBriefly(TodoItem item)
+    {
+        _recentlyCompleted.Add(item);
+        _delayedRemovals[item] = _scheduleRemoval(CompletedRemovalDelay, () =>
+        {
+            if (!_recentlyCompleted.Remove(item))
+            {
+                return;
+            }
+
+            if (_delayedRemovals.Remove(item, out var registration))
+            {
+                registration.Dispose();
+            }
+
+            if (item.IsDone)
+            {
+                SyncVisible(item);
+                RefreshCounts();
+            }
+        });
+    }
+
+    private void CancelDelayedRemoval(TodoItem item)
+    {
+        _recentlyCompleted.Remove(item);
+        if (_delayedRemovals.Remove(item, out var registration))
+        {
+            registration.Dispose();
+        }
+    }
+
+    private void CancelAllDelayedRemovals()
+    {
+        _recentlyCompleted.Clear();
+        foreach (var registration in _delayedRemovals.Values)
+        {
+            registration.Dispose();
+        }
+
+        _delayedRemovals.Clear();
+    }
+
+    private IDisposable ScheduleRemoval(TimeSpan delay, Action callback)
+    {
+        var cts = new CancellationTokenSource();
+        _ = DispatchAfterDelayAsync(delay, callback, cts.Token);
+        return new CancellationDisposable(cts);
+    }
+
+    private async Task DispatchAfterDelayAsync(TimeSpan delay, Action callback, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(delay, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        _dispatch(callback);
+    }
+
+    private sealed class CancellationDisposable(CancellationTokenSource source) : IDisposable
+    {
+        public void Dispose()
+        {
+            source.Cancel();
+            source.Dispose();
+        }
     }
 
     /// <summary>「已完成」按完成时间筛选；没有完成时间的旧数据在「全部」里照样显示。</summary>

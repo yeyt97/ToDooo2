@@ -23,7 +23,7 @@ public sealed partial class MainWindow
 
     private void ConfigureAppleList()
     {
-        MainTitleText.Text = "ToDooo 测试版";
+        MainTitleText.Text = "ToDooo2";
         ViewModel.SetFilter(ViewModels.TodoFilter.All);
         ViewModel.SetHideCompleted(true);
         AppleRepository.SelectedList = null;
@@ -52,8 +52,24 @@ public sealed partial class MainWindow
 
         _icloudSyncRunning = false;
         UpdateCloudSyncStatus();
+        if (name == "sync_error")
+        {
+            CompletePendingTabAddFromSync(success: false);
+            return;
+        }
+
         if (name != "sync_finished")
         {
+            return;
+        }
+
+        CompletePendingTabAddFromSync(success: true);
+        if (_tabAddPendingItem is not null ||
+            _tabComposerPhase is TabComposerPhase.Collapsing or
+                TabComposerPhase.Syncing or
+                TabComposerPhase.Success)
+        {
+            _appleReloadDeferred = true;
             return;
         }
 
@@ -65,7 +81,7 @@ public sealed partial class MainWindow
 
         if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null ||
             _listAddBox is not null || _listAddHost is not null ||
-            _tabAddBox is not null || ViewModel.TabComposerActive || _todoMorphGhost is not null ||
+            _tabAddBox is not null || ViewModel.TabComposerActive ||
             AddBar.Visibility == Visibility.Visible || _editor is not null || _subtaskEditor is not null)
         {
             return;
@@ -79,7 +95,12 @@ public sealed partial class MainWindow
 
     private void FlushDeferredAppleReload()
     {
-        if (!_appleReloadDeferred || _cloudReorderInProgress)
+        if (!_appleReloadDeferred ||
+            _cloudReorderInProgress ||
+            _tabAddPendingItem is not null ||
+            _tabComposerPhase is TabComposerPhase.Collapsing or
+                TabComposerPhase.Syncing or
+                TabComposerPhase.Success)
         {
             return;
         }

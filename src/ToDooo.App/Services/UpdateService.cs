@@ -11,10 +11,12 @@ public sealed record UpdateCheckResult(bool Succeeded, string? Version, string? 
 /// <summary>通过 GitHub Release 检查新版本。网络异常一律静默失败，不阻塞启动。</summary>
 public static class UpdateService
 {
+    private const string RepositoryBaseUrl = "https://github.com/yeyt97/ToDooo2";
+
     // GitHub REST API 对未登录请求按出口 IP 限流（60 次/小时），
     // 共享网络或频繁检查时会被 403，所以主用不限流的 releases.atom，API 只作兜底。
-    private const string LatestReleaseFeed = "https://github.com/yeyt97/ToDooo/releases.atom";
-    private const string LatestReleaseApi = "https://api.github.com/repos/yeyt97/ToDooo/releases/latest";
+    private const string LatestReleaseFeed = RepositoryBaseUrl + "/releases.atom";
+    private const string LatestReleaseApi = "https://api.github.com/repos/yeyt97/ToDooo2/releases/latest";
     private static readonly HttpClient Http = CreateClient();
 
     // 安装包/绿色包有几十 MB，检查更新用的 5 秒超时套上去必然半路断掉，下载单独一个客户端。
@@ -156,11 +158,17 @@ public static class UpdateService
     /// 安装包直链：GitHub Release 的固定路径规则，tag 与文件名都能推出来，不必再查一次 API。
     /// </summary>
     public static Uri? SetupDownloadUrl(string version)
-        => ReleaseAssetUrl(version, $"ToDooo-{version}-setup.exe");
+        => SetupDownloadUrl(version, CurrentArchitectureTag());
+
+    internal static Uri? SetupDownloadUrl(string version, string architecture)
+        => ReleaseAssetUrl(version, SetupFileName(version, architecture));
 
     /// <summary>绿色版（压缩包）直链，命名规则同安装包。</summary>
     public static Uri? PortableDownloadUrl(string version)
-        => ReleaseAssetUrl(version, $"ToDooo-{version}-win-x64.zip");
+        => PortableDownloadUrl(version, CurrentArchitectureTag());
+
+    internal static Uri? PortableDownloadUrl(string version, string architecture)
+        => ReleaseAssetUrl(version, PortableFileName(version, architecture));
 
     private static Uri? ReleaseAssetUrl(string version, string file)
     {
@@ -171,7 +179,7 @@ public static class UpdateService
 
         var tag = $"v{version}";
         return Uri.TryCreate(
-            $"https://github.com/yeyt97/ToDooo/releases/download/{tag}/{file}", UriKind.Absolute, out var uri)
+            $"{RepositoryBaseUrl}/releases/download/{tag}/{file}", UriKind.Absolute, out var uri)
             ? uri
             : null;
     }
@@ -186,9 +194,27 @@ public static class UpdateService
         string version, IProgress<double>? progress, CancellationToken token = default)
         => DownloadAsync(PortableDownloadUrl(version), PortableFileName(version), progress, token);
 
-    public static string SetupFileName(string version) => $"ToDooo-{version}-setup.exe";
+    public static string SetupFileName(string version) =>
+        SetupFileName(version, CurrentArchitectureTag());
 
-    public static string PortableFileName(string version) => $"ToDooo-{version}-win-x64.zip";
+    internal static string SetupFileName(string version, string architecture) =>
+        architecture.Equals("arm64", StringComparison.OrdinalIgnoreCase)
+            ? $"ToDooo-{version}-arm64-setup.exe"
+            : $"ToDooo-{version}-setup.exe";
+
+    public static string PortableFileName(string version) =>
+        PortableFileName(version, CurrentArchitectureTag());
+
+    internal static string PortableFileName(string version, string architecture) =>
+        architecture.Equals("arm64", StringComparison.OrdinalIgnoreCase)
+            ? $"ToDooo-{version}-win-arm64.zip"
+            : $"ToDooo-{version}-win-x64.zip";
+
+    private static string CurrentArchitectureTag() =>
+        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
+        System.Runtime.InteropServices.Architecture.Arm64
+            ? "arm64"
+            : "x64";
 
     /// <summary>发布页附带的校验清单。</summary>
     public static Uri? Sha256SumsUrl(string version) =>

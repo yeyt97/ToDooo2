@@ -65,6 +65,16 @@ public sealed class UpdateVerificationTests : IDisposable
     }
 
     [Fact]
+    public void Arm64FileNames_MatchReleaseAssetNames()
+    {
+        Assert.EndsWith(
+            "/ToDooo-2.1.0-arm64-setup.exe",
+            UpdateService.SetupDownloadUrl("2.1.0", "arm64")!.ToString());
+        Assert.Equal("ToDooo-2.1.0-arm64-setup.exe", UpdateService.SetupFileName("2.1.0", "arm64"));
+        Assert.Equal("ToDooo-2.1.0-win-arm64.zip", UpdateService.PortableFileName("2.1.0", "arm64"));
+    }
+
+    [Fact]
     public void HasExpectedSignature_AcceptsZipAndExeHeadersOnly()
     {
         var zip = Path.Combine(_dir, "a.zip");

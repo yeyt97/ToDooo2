@@ -64,7 +64,7 @@ public static class PlaceSearchService
 
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
         // Nominatim 的使用政策要求带可识别的 User-Agent，否则会被限流。
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("ToDooo/1.10 (calendar app; contact via github.com/yeyt97/ToDooo)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ToDooo2/2.0 (calendar app; contact via github.com/yeyt97/ToDooo2)");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         return client;
     }

@@ -1,4 +1,4 @@
-# ToDooo
+# ToDooo2
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -43,14 +43,14 @@ A lightweight Windows 11 desktop todo and calendar companion built with **WinUI 
 
 ## Install
 
-- **Installer (recommended)** — Download `ToDooo-<version>-setup.exe` from [Releases](https://github.com/yeyt97/ToDooo/releases). It installs per-user (no admin prompt) and adds a Start Menu shortcut and an uninstaller.
-- **Portable** — Download `ToDooo-<version>-win-x64.zip`, extract anywhere, and run `ToDooo.exe`.
+- **Installer (recommended)** — Download `ToDooo-<version>-setup.exe` (x64) or `ToDooo-<version>-arm64-setup.exe` (ARM64) from [Releases](https://github.com/yeyt97/ToDooo2/releases). It installs per-user (no admin prompt) and adds a Start Menu shortcut and an uninstaller.
+- **Portable** — Download `ToDooo-<version>-win-x64.zip` or `ToDooo-<version>-win-arm64.zip`, extract anywhere, and run `ToDooo.exe`.
 
-Both forms share `%LocalAppData%\ToDooo`, so reinstalling or replacing files keeps your tasks, settings, and calendar cache. Builds are not code-signed yet, so SmartScreen may ask you to confirm on first run.
+Both forms share `%LocalAppData%\ToDooo`, so reinstalling or replacing files keeps your tasks, settings, and calendar cache. In-app updates follow the latest Release in `yeyt97/ToDooo2` and download the package matching the current Windows architecture. Builds are not code-signed yet, so SmartScreen may ask you to confirm on first run.
 
 ## Requirements
 
-- **Runtime**: Windows 11 22H2 (Build 22621) or later, `x64`
+- **Runtime**: Windows 11 22H2 (Build 22621) or later, `x64` and `ARM64`
 - **Build from source**: [.NET 11 SDK](https://dotnet.microsoft.com/) with the Windows App SDK workload
 
 The calendar connection needs an Apple ID with two-factor authentication enabled, so that an app-specific password can be generated.
@@ -64,11 +64,12 @@ dotnet build src/ToDooo.App/ToDooo.csproj -p:Platform=x64
 # Run unit tests
 dotnet test tests/ToDooo.Tests/ToDooo.Tests.csproj
 
-# Publish a self-contained Release build (end users need no .NET runtime)
-dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64
+# Publish self-contained Release builds (end users need no .NET runtime)
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
+dotnet publish src/ToDooo.App/ToDooo.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 -p:WindowsAppSDKSelfContained=true
 
-# One-step release: bump version (csproj + manifest), test, publish, pack ZIP and installer
-pwsh scripts/release.ps1 -Version 1.6.0
+# One-step release: bump version, test, publish x64/ARM64, and build ZIPs/installers
+pwsh scripts/release.ps1 -Version 2.0.0
 ```
 
 The live iCloud tests are skipped unless both `CALDAV_APPLE_ID` and `CALDAV_APP_PASSWORD` are set:

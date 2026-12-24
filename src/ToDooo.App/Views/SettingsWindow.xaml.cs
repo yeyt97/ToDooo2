@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using Microsoft.UI;
@@ -15,6 +14,7 @@ using ToDooo.Helpers;
 using ToDooo.Interop;
 using ToDooo.Models;
 using ToDooo.Services;
+using ToDooo.Services.ICloud;
 using ToDooo.ViewModels;
 using Windows.Graphics;
 using Windows.UI;
@@ -40,22 +40,16 @@ public sealed partial class SettingsWindow : Window
     private const int MinLogicalHeight = 480;
 
     private static readonly int[] LeadOptions = { 0, 5, 15, 30, 60 };
-    private static readonly int[] BackupIntervalOptions = { 1, 6, 24 };
-
     private readonly SettingsService _settings;
     private readonly Action _settingsChanged;
     private readonly Action? _settingsChangedForExit;
     private readonly CalendarSyncService? _calendarSync;
-    private readonly Func<Task<string>>? _runBackup;
+    private readonly ICloudRemindersService? _icloud;
+    private readonly Action? _switchAccount;
     private readonly IReadOnlyList<TodoListOption> _todoLists;
-    private bool _backupActionInProgress;
     private bool _calendarReady;
-
-    /// <summary>
-    /// 已经连上账号、但用户点了「重新输入密码」：这时仍要显示账号表单。
-    /// 否则 UpdateCalendarStatus 每次都会按「已连接」把表单收起来，用户永远填不进去。
-    /// </summary>
-    private bool _credentialFormOpen;
+    private bool _accountSignedOut;
+    private bool _accountActionRunning;
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private SystemBackdropConfiguration? _backdropConfig;
@@ -72,15 +66,17 @@ public sealed partial class SettingsWindow : Window
         Action settingsChanged,
         CalendarSyncService? calendarSync = null,
         Action? exitRequested = null,
-        Func<Task<string>>? runBackup = null,
-        IReadOnlyList<TodoListOption>? todoLists = null)
+        IReadOnlyList<TodoListOption>? todoLists = null,
+        ICloudRemindersService? icloud = null,
+        Action? switchAccount = null)
     {
         _settings = settings;
         _settingsChanged = settingsChanged;
         _calendarSync = calendarSync;
         _settingsChangedForExit = exitRequested;
-        _runBackup = runBackup;
         _todoLists = todoLists ?? Array.Empty<TodoListOption>();
+        _icloud = icloud;
+        _switchAccount = switchAccount;
 
         InitializeComponent();
         Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)settings.Current.ThemeMode);
@@ -140,7 +136,7 @@ public sealed partial class SettingsWindow : Window
         LeadBox.SelectedIndex = Math.Max(0, Array.IndexOf(LeadOptions, settings.Current.ReminderLeadMinutes));
         LoadCalendarSettings();
         LoadPlaceSettings();
-        LoadBackupSettings();
+        UpdateAccountStatus();
 
         // 后台同步失败/恢复时，设置页开着也要跟着变：状态卡、按钮旁边那行、账号表单的可见性。
         if (_calendarSync is not null)
@@ -153,7 +149,6 @@ public sealed partial class SettingsWindow : Window
         {
             UpdateStatusText.Text = $"发现新版本 {settings.Current.PendingUpdateVersion}，点「检查更新」可直接安装。";
         }
-        CalendarCard.Visibility = calendarSync is null ? Visibility.Collapsed : Visibility.Visible;
 
         // 首次显示前按初始宽度排一次侧栏，避免先宽后窄闪一下。
         UpdateNavLayout(LogicalWidth);
@@ -1732,230 +1727,6 @@ public sealed partial class SettingsWindow : Window
         _settingsChanged();
     }
 
-    private void OpenFolderButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            AppPaths.Ensure();
-            Process.Start(new ProcessStartInfo("explorer.exe", AppPaths.Root) { UseShellExecute = true });
-        }
-        catch
-        {
-            // 打不开资源管理器就算了
-        }
-    }
-
-    private void LoadBackupSettings()
-    {
-        AutomaticBackupToggle.IsOn = _settings.Current.AutomaticBackupEnabled;
-        var index = Array.IndexOf(BackupIntervalOptions, _settings.Current.BackupIntervalHours);
-        BackupIntervalBox.SelectedIndex = index >= 0 ? index : BackupIntervalOptions.Length - 1;
-        UpdateBackupActionAvailability();
-
-        try
-        {
-            ShowBackupDirectory(GetBackupDestination());
-            if (_runBackup is null)
-            {
-                BackupStatusText.Text = "当前无法立即备份。";
-            }
-        }
-        catch (Exception ex)
-        {
-            BackupDirectoryText.Text = _settings.Current.BackupDirectory;
-            BackupStatusText.Text = $"无法解析备份目录：{ex.Message}";
-        }
-    }
-
-    private string GetBackupDestination() => FullDataBackup.GetDestination(AppPaths.Root, _settings.Current.BackupDirectory);
-
-    private void ShowBackupDirectory(string destination)
-    {
-        BackupDirectoryText.Text = string.IsNullOrWhiteSpace(_settings.Current.BackupDirectory)
-            ? $"默认：{destination}"
-            : destination;
-    }
-
-    private void UpdateBackupActionAvailability()
-    {
-        PickBackupDirectoryButton.IsEnabled = !_backupActionInProgress;
-        ResetBackupDirectoryButton.IsEnabled = !_backupActionInProgress &&
-            !string.IsNullOrWhiteSpace(_settings.Current.BackupDirectory);
-        OpenBackupDirectoryButton.IsEnabled = !_backupActionInProgress;
-        RunBackupButton.IsEnabled = !_backupActionInProgress && _runBackup is not null;
-    }
-
-    private void SetBackupActionInProgress(bool inProgress)
-    {
-        _backupActionInProgress = inProgress;
-        if (!_closing)
-        {
-            UpdateBackupActionAvailability();
-        }
-    }
-
-    private void AutomaticBackupToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_ready)
-        {
-            return;
-        }
-
-        _settings.Current.AutomaticBackupEnabled = AutomaticBackupToggle.IsOn;
-        _settings.Save();
-        _settingsChanged();
-    }
-
-    private void BackupIntervalBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || BackupIntervalBox.SelectedIndex < 0)
-        {
-            return;
-        }
-
-        _settings.Current.BackupIntervalHours = BackupIntervalOptions[BackupIntervalBox.SelectedIndex];
-        _settings.Save();
-        _settingsChanged();
-    }
-
-    private async void PickBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_backupActionInProgress)
-        {
-            return;
-        }
-
-        SetBackupActionInProgress(true);
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FolderPicker
-            {
-                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
-            };
-            picker.FileTypeFilter.Add("*");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-
-            var folder = await picker.PickSingleFolderAsync();
-            if (!_closing && folder is not null)
-            {
-                if (string.IsNullOrWhiteSpace(folder.Path))
-                {
-                    BackupStatusText.Text = "所选目录没有可用的文件系统路径。";
-                    return;
-                }
-
-                ApplyBackupDirectory(folder.Path);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!_closing)
-            {
-                BackupStatusText.Text = $"无法选择备份目录：{ex.Message}";
-            }
-        }
-        finally
-        {
-            SetBackupActionInProgress(false);
-        }
-    }
-
-    private void ResetBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            ApplyBackupDirectory(string.Empty);
-        }
-        catch (Exception ex)
-        {
-            BackupStatusText.Text = $"无法恢复默认备份目录：{ex.Message}";
-        }
-    }
-
-    private void ApplyBackupDirectory(string configuredPath)
-    {
-        var destination = FullDataBackup.GetDestination(AppPaths.Root, configuredPath);
-        _settings.Current.BackupDirectory = configuredPath;
-        _settings.Save();
-        ShowBackupDirectory(destination);
-        UpdateBackupActionAvailability();
-        BackupStatusText.Text = "备份目录已更新。";
-        _settingsChanged();
-    }
-
-    private async void OpenBackupDirectoryButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_backupActionInProgress)
-        {
-            return;
-        }
-
-        SetBackupActionInProgress(true);
-        try
-        {
-            var destination = GetBackupDestination();
-            var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(destination);
-            if (_closing)
-            {
-                return;
-            }
-
-            var opened = await Windows.System.Launcher.LaunchFolderAsync(folder);
-            if (!_closing)
-            {
-                BackupStatusText.Text = opened ? "已打开备份目录。" : "无法打开备份目录。";
-            }
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            if (!_closing)
-            {
-                BackupStatusText.Text = "备份目录不存在，请先备份或选择其他目录。";
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!_closing)
-            {
-                BackupStatusText.Text = $"无法打开备份目录：{ex.Message}";
-            }
-        }
-        finally
-        {
-            SetBackupActionInProgress(false);
-        }
-    }
-
-    private async void RunBackupButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_backupActionInProgress || _runBackup is null)
-        {
-            return;
-        }
-
-        SetBackupActionInProgress(true);
-        BackupStatusText.Text = "正在备份…";
-        try
-        {
-            var archivePath = await _runBackup();
-            if (!_closing)
-            {
-                BackupStatusText.Text = $"备份完成：{archivePath}";
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!_closing)
-            {
-                BackupStatusText.Text = $"备份失败：{ex.Message}";
-            }
-        }
-        finally
-        {
-            SetBackupActionInProgress(false);
-        }
-    }
-
     /// <summary>设置页里的弹框统一走这里：主题、配色、亚克力底一次配好，别每处各写一份。</summary>
     private ContentDialog CreateDialog(
         string title,
@@ -2330,7 +2101,6 @@ public sealed partial class SettingsWindow : Window
         CalendarFontSizeText.Text = $"{fontSize:0.#}";
         var refreshIndex = Math.Max(0, Array.IndexOf(RefreshOptions, _settings.Current.CalendarRefreshMinutes));
         CalendarRefreshBox.SelectedIndex = refreshIndex;
-        UpdateCalendarStatus();
         RebuildCalendarSources();
         UpdateSyncStatusText();
         _calendarReady = true;
@@ -2385,54 +2155,89 @@ public sealed partial class SettingsWindow : Window
                 return;
             }
 
-            UpdateCalendarStatus();
             UpdateSyncStatusText();
             RebuildCalendarSources();
         });
     }
 
-    private void UpdateCalendarStatus()
+    private void UpdateAccountStatus()
     {
-        if (_calendarSync is null)
+        var connected = !_accountSignedOut && !string.IsNullOrWhiteSpace(_icloud?.AppleId);
+        AccountStatusText.Text = _accountSignedOut
+            ? "已退出登录"
+            : connected
+                ? $"已连接 {AccountMask.Apply(_icloud!.AppleId)}"
+                : "未连接 iCloud 账号";
+        AccountStatusDot.Fill = (Brush)Application.Current.Resources[
+            connected ? "AccentBrush" : "TextMutedBrush"];
+        UpdateAccountButtons();
+    }
+
+    private void UpdateAccountButtons()
+    {
+        var busy = _accountActionRunning;
+        SwitchAccountButton.IsEnabled = !busy && _icloud is not null;
+        SignOutButton.IsEnabled = !busy && !_accountSignedOut && _icloud is not null &&
+            !string.IsNullOrWhiteSpace(_icloud.AppleId);
+    }
+
+    private async void SwitchAccount_Click(object sender, RoutedEventArgs e)
+    {
+        if (_icloud is null || _accountActionRunning)
         {
             return;
         }
 
-        CalendarOnlinePanel.Visibility = Visibility.Visible;
-
-        var connected = _calendarSync.IsConfigured;
-        // 状态卡：圆点 + 一句话标题说清连没连上，细节放第二行。
-        CalendarHeadlineText.Text = connected ? $"已连接 {AccountMask.Apply(_calendarSync.AppleId)}" : "iCloud 日历尚未连接";
-        if (connected)
+        var dialog = CreateDialog(
+            "切换 iCloud 账号",
+            "当前账号会退出登录，应用将重新启动并打开 iCloud 登录页。确认切换？",
+            "切换并重新登录",
+            closeText: "取消");
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
-            CalendarStatusText.Text = "日程与提醒事项共用同一个 iCloud 登录，会自动双向同步。";
-            CalendarStatusDot.Fill = (Brush)Application.Current.Resources["AccentBrush"];
-        }
-        else
-        {
-            CalendarStatusText.Text = "启动时登录 iCloud 后会自动复用同一个会话。";
-            CalendarStatusDot.Fill = (Brush)Application.Current.Resources["TextMutedBrush"];
+            return;
         }
 
-        // 不再维护第二套账号密码；登录统一在启动时完成。
-        CalendarSetupPanel.Visibility = Visibility.Collapsed;
-        CalendarFormCard.Visibility = Visibility.Collapsed;
-        CalendarClearButton.Visibility = Visibility.Collapsed;
+        await SignOutAndRunAsync("正在切换账号…", purge: true, _switchAccount);
     }
 
-    /// <summary>教程第 1 步的直达按钮：打开 Apple 账户管理页，省得手输网址。</summary>
-    private async void OpenAppleAccount_Click(object sender, RoutedEventArgs e)
+    private async void SignOut_Click(object sender, RoutedEventArgs e)
     {
-        if (Uri.TryCreate("https://account.apple.com", UriKind.Absolute, out var uri))
+        if (_icloud is null || _accountActionRunning)
         {
-            try
-            {
-                await Windows.System.Launcher.LaunchUriAsync(uri);
-            }
-            catch
-            {
-                // 没有默认浏览器时静默；用户仍可照着说明手动打开
-            }
+            return;
+        }
+
+        var dialog = CreateDialog(
+            "退出 iCloud 账号",
+            "退出后应用会关闭，下次启动时需要重新登录 iCloud。本机已有的提醒事项和日历会保留。",
+            "退出账号",
+            closeText: "取消");
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        await SignOutAndRunAsync("正在退出账号…", purge: false, _settingsChangedForExit);
+    }
+
+    private async Task SignOutAndRunAsync(string status, bool purge, Action? after)
+    {
+        _accountActionRunning = true;
+        AccountStatusText.Text = status;
+        UpdateAccountButtons();
+        try
+        {
+            await _icloud!.SignOutAsync(purge);
+            _accountSignedOut = true;
+            AccountStatusText.Text = "已退出登录";
+            after?.Invoke();
+        }
+        catch (Exception exception)
+        {
+            _accountActionRunning = false;
+            UpdateAccountStatus();
+            AccountStatusText.Text = $"退出失败：{exception.Message}";
         }
     }
 
@@ -2531,93 +2336,6 @@ public sealed partial class SettingsWindow : Window
         _settingsChanged();
     }
 
-    private async void CalendarSave_Click(object sender, RoutedEventArgs e)
-    {
-        if (_calendarSync is null)
-        {
-            return;
-        }
-
-        var appleId = AppleIdBox.Text.Trim();
-        var password = AppPasswordBox.Password.Trim();
-        if (string.IsNullOrEmpty(appleId))
-        {
-            CalendarStatusText.Text = "请先填写 Apple ID。";
-            return;
-        }
-
-        if (string.IsNullOrEmpty(password) && !_calendarSync.IsConfigured)
-        {
-            CalendarStatusText.Text = "请填写应用专用密码。";
-            return;
-        }
-
-        CalendarSaveButton.IsEnabled = false;
-        CalendarStatusText.Text = "正在验证…";
-        _settingsChanged();
-        try
-        {
-            var effectivePassword = string.IsNullOrEmpty(password) ? _calendarSync.Password : password;
-            var result = await _calendarSync.TestConnectionAsync(appleId, effectivePassword);
-            if (!result.Succeeded)
-            {
-                CalendarStatusText.Text = result.Message;
-                return;
-            }
-
-            _calendarSync.SaveCredentials(appleId, effectivePassword);
-            AppPasswordBox.Password = string.Empty;
-            // 密码已经换成新的，账号表单可以收起来了。
-            _credentialFormOpen = false;
-            CalendarStatusText.Text = result.Message + " 正在同步…";
-
-            var now = DateTime.Today;
-            var (from, to) = CalendarSyncService.DefaultSyncWindow(DateTime.Today);
-            var sync = await _calendarSync.SyncAsync(from, to);
-            UpdateCalendarStatus();
-            if (sync.Succeeded)
-            {
-                // 同步结果并入状态行；失败原因由 SyncAsync 的消息带出
-                CalendarStatusText.Text = $"连接成功。{sync.Message}";
-            }
-            else
-            {
-                CalendarStatusText.Text = $"已连接，但同步失败：{sync.Message}";
-            }
-
-            RebuildCalendarSources();
-            UpdateSyncStatusText();
-            _settingsChanged();
-        }
-        finally
-        {
-            CalendarSaveButton.IsEnabled = true;
-        }
-    }
-
-    private void CalendarClear_Click(object sender, RoutedEventArgs e)
-    {
-        if (_calendarSync is null)
-        {
-            return;
-        }
-
-        _calendarSync.ClearCredentials();
-        _credentialFormOpen = false;
-        AppleIdBox.Text = string.Empty;
-        AppPasswordBox.Password = string.Empty;
-        UpdateCalendarStatus();
-        SyncStatusText.Text = "尚未同步";
-        RebuildCalendarSources();
-
-        // 注销后登录表单重新出现，直接带到眼前，省得还要自己往下翻。
-        // 布局要等这一帧结束才更新，所以延到下一轮再滚。
-        DispatcherQueue.TryEnqueue(
-            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => CalendarFormCard.StartBringIntoView());
-        _settingsChanged();
-    }
-
     private async void CalendarSyncNow_Click(object sender, RoutedEventArgs e)
     {
         if (_calendarSync is null)
@@ -2627,9 +2345,14 @@ public sealed partial class SettingsWindow : Window
 
         if (!_calendarSync.IsConfigured)
         {
-            var missing = CreateDialog("还没有连接 iCloud", "先在启动时登录 iCloud，并打开日历同步开关。");
-            await missing.ShowAsync();
-            CalendarFormCard.StartBringIntoView();
+            var missing = CreateDialog(
+                "还没有连接 iCloud",
+                "请先在「设置 › 通用 › 连接信息」中登录 iCloud 账号。");
+            if (await missing.ShowAsync() != ContentDialogResult.None)
+            {
+                BeginRelogin();
+            }
+
             return;
         }
 
@@ -2639,12 +2362,6 @@ public sealed partial class SettingsWindow : Window
             var now = DateTime.Today;
             var (from, to) = CalendarSyncService.DefaultSyncWindow(DateTime.Today);
             var result = await _calendarSync.SyncAsync(from, to);
-            UpdateCalendarStatus();
-            if (!result.Succeeded)
-            {
-                CalendarStatusText.Text = result.Message;
-            }
-
             RebuildCalendarSources();
             UpdateSyncStatusText();
             _settingsChanged();
@@ -2669,10 +2386,10 @@ public sealed partial class SettingsWindow : Window
     {
         var needsPassword = _calendarSync?.LastFailure?.NeedsUserAction == true;
         var content = needsPassword
-            ? $"{message}\n\n日程仍保存在本机。重新启动并登录 iCloud 后，未同步的改动会自动补上。"
+            ? $"{message}\n\n日程仍保存在本机。在「设置 › 通用 › 连接信息」里重新登录 iCloud 后，未同步的改动会自动补上。"
             : message;
         var dialog = CreateDialog("同步失败", content,
-            primaryText: needsPassword ? "查看 iCloud 登录" : string.Empty,
+            primaryText: needsPassword ? "查看连接信息" : string.Empty,
             closeText: needsPassword ? "关闭" : "知道了");
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
@@ -2681,16 +2398,15 @@ public sealed partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// 展开账号表单并落到密码框：同步失败弹框里的「重新输入密码」、以及托盘上的提示都走这里。
+    /// 跳到「通用 › 连接信息」：同步失败弹框里的「查看连接信息」以及托盘上的提示都走这里。
     /// </summary>
     public void BeginRelogin()
     {
-        NavCalendar.IsChecked = true;
-        _credentialFormOpen = false;
-        UpdateCalendarStatus();
-        CalendarStatusText.Text = "iCloud 登录已失效。重新启动 ToDooo 并登录 Apple 账户后，日程会自动恢复同步。";
+        NavGeneral.IsChecked = true;
+        UpdateAccountStatus();
+        AccountStatusText.Text = "iCloud 登录已失效，请切换账号或退出后重新登录。";
         UpdateSyncStatusText();
-        DispatcherQueue.TryEnqueue(() => CalendarCard.StartBringIntoView());
+        DispatcherQueue.TryEnqueue(() => AccountCard.StartBringIntoView());
     }
 
     private void CalendarRefreshBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2814,7 +2530,7 @@ public sealed partial class SettingsWindow : Window
 
     private void CopySkillInstall_Click(object sender, RoutedEventArgs e)
     {
-        CopyTextToClipboard("npx skills add yeyt97/ToDooo");
+        CopyTextToClipboard("npx skills add yeyt97/ToDooo2");
         FlashButtonLabel(CopySkillInstallButton, "已复制 ✓", "复制命令");
     }
 
