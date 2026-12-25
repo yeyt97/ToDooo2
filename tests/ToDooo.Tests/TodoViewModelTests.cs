@@ -1103,6 +1103,113 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void SmartView_TabCountsFollowTheDateAcrossListsAndResetWithoutClearingSearch()
+    {
+        var now = new DateTime(2026, 12, 23, 10, 0, 0);
+        _viewModel.Clock = () => now;
+        _viewModel.GroupItemsByList = true;
+        var tabs = new[]
+        {
+            new CloudListTabInfo("work", "工作", null, 0),
+            new CloudListTabInfo("home", "个人", null, 1),
+        };
+        _viewModel.ReplaceCloudTabs(tabs, null);
+        _viewModel.SetTabbedListMode(true);
+        var review = new TodoItem { Title = "评审", CloudListId = "work", DueAt = now.AddHours(2) };
+        review.Subtasks.Add(new SubtaskItem { Title = "核对资料", DueAt = now });
+        _viewModel.AddItem(review);
+        _viewModel.AddItem(new TodoItem { Title = "归档", CloudListId = "work" });
+        _viewModel.AddItem(new TodoItem { Title = "采购", CloudListId = "home", DueAt = now.AddDays(1) });
+        _viewModel.AddItem(new TodoItem { Title = "快递", CloudListId = "home", DueAt = now.AddDays(-1) });
+        _viewModel.AddItem(new TodoItem { Title = "已完成", CloudListId = "home", DueAt = now, IsDone = true });
+
+        Assert.Equal(new[] { 2, 2 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+        _viewModel.ToggleSmartView(SmartView.Today);
+        Assert.Equal(new[] { 1, 0 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+        Assert.Equal(1, _viewModel.CountSmartView(SmartView.Today));
+        _viewModel.SelectCloudList("home");
+        Assert.Empty(_viewModel.Items);
+        Assert.Equal(new[] { 1, 0 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+        _viewModel.ToggleSmartView(SmartView.ThisWeek);
+        Assert.Equal(new[] { 1, 1 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+        _viewModel.ToggleSmartView(SmartView.Overdue);
+        _viewModel.ReplaceCloudTabs(tabs, new[] { "home", "work" });
+        Assert.Equal(new[] { 1, 0 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+        _viewModel.SetSearch("采购");
+        _viewModel.ClearSmartView();
+        Assert.Equal("home", _viewModel.SelectedCloudListId);
+        Assert.Equal("采购", Assert.Single(_viewModel.Items).Title);
+        Assert.Equal(new[] { 2, 2 }, _viewModel.CloudTabs.Select(tab => tab.Count));
+    }
+
+    [Fact]
+    public void SmartView_TabCountsTrackChangingParentAndSubtaskDates()
+    {
+        var now = new DateTime(2026, 12, 23, 10, 0, 0);
+        _viewModel.Clock = () => now;
+        _viewModel.ReplaceCloudTabs(new[] { new CloudListTabInfo("work", "工作", null, 0) }, null);
+        _viewModel.SetTabbedListMode(true);
+        var tab = Assert.Single(_viewModel.CloudTabs);
+        var item = new TodoItem { Title = "出行", CloudListId = tab.Id };
+        var ticket = new SubtaskItem { Title = "车票", DueAt = now };
+        item.Subtasks.Add(ticket);
+        _viewModel.AddItem(item);
+        _viewModel.ToggleSmartView(SmartView.Today);
+
+        Assert.Equal(1, tab.Count);
+        _viewModel.SetSubtaskDone(item, ticket, true);
+        Assert.Equal(0, tab.Count);
+        Assert.Empty(_viewModel.Items);
+        _viewModel.SetSubtaskDone(item, ticket, false);
+        Assert.Equal(1, tab.Count);
+        _viewModel.SetSubtaskDue(item, ticket, now.AddDays(1));
+        Assert.Equal(0, tab.Count);
+        _viewModel.ScheduleAt(item, now);
+        Assert.Equal(1, tab.Count);
+        _viewModel.ClearDue(item);
+        Assert.Equal(0, tab.Count);
+        _viewModel.ToggleSmartView(SmartView.Tomorrow);
+        Assert.Equal(1, tab.Count);
+        _viewModel.DeleteSubtask(item, ticket);
+        Assert.Equal(0, tab.Count);
+        Assert.Equal(1, _viewModel.ActiveCount);
+    }
+
+    [Fact]
+    public void NewTodo_UsesOriginalTabAndSavesSubtaskDraftsOnce()
+    {
+        _viewModel.ReplaceCloudTabs(new[]
+        {
+            new CloudListTabInfo("work", "工作", "#FF9500", 0),
+            new CloudListTabInfo("home", "个人", "#34C759", 1),
+        }, null);
+        _viewModel.SetTabbedListMode(true);
+        _viewModel.SelectCloudList("home");
+        var originalTab = _viewModel.SelectedCloudTab!;
+        _viewModel.SelectCloudList("work");
+        var due = new DateTime(2026, 12, 23, 10, 0, 0);
+        var item = originalTab.CreateItem("买菜", due, TodoRecurrence.Weekly, true);
+        item.Note = "清单";
+        item.SetAppleTags(new[] { "采购" });
+        _viewModel.AddItem(item, revealInList: false);
+        _viewModel.ApplySubtasks(item, new[] { new SubtaskDraft(0, "牛奶", true), new SubtaskDraft(0, "面包", false) });
+
+        Assert.Empty(_viewModel.Items);
+        Assert.Equal("个人", item.CloudListTitle);
+        Assert.Equal("#34C759", item.CloudListColor);
+        Assert.Equal(1, item.CloudListRank);
+        Assert.Equal(1, originalTab.Count);
+        Assert.Equal("采购", Assert.Single(item.AppleTags));
+        var stored = Assert.Single(_repository.GetAll());
+        Assert.Equal("清单", stored.Note);
+        Assert.Equal(due, stored.DueAt);
+        Assert.Equal(TodoRecurrence.Weekly, stored.Recurrence);
+        Assert.True(stored.IsImportant);
+        Assert.Equal(new[] { "牛奶", "面包" }, stored.Subtasks.Select(subtask => subtask.Title));
+        Assert.All(stored.Subtasks, subtask => Assert.True(subtask.Id > 0));
+    }
+
+    [Fact]
     public void SmartView_FiltersByDueDate()
     {
         var clock = new DateTime(2026, 11, 20, 10, 0, 0);

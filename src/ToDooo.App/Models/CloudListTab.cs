@@ -21,4 +21,16 @@ public partial class CloudListTab : ObservableObject
     private int count;
 
     public int Rank { get; init; }
+
+    public TodoItem CreateItem(string title, DateTime? dueAt, TodoRecurrence recurrence, bool important) => new()
+    {
+        Title = title,
+        DueAt = dueAt,
+        Recurrence = recurrence,
+        IsImportant = important,
+        CloudListId = Id,
+        CloudListTitle = Title,
+        CloudListColor = Color,
+        CloudListRank = Rank,
+    };
 }

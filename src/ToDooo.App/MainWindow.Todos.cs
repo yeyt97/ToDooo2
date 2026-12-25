@@ -190,44 +190,50 @@ public sealed partial class MainWindow : Window
             knownAppleTags: ViewModel.KnownAppleTags);
         var created = await ShowEditorAsync(dialog, owner);
         RestoreOwnerFocus(owner);
-        if (!created)
+        if (created)
         {
-            return;
+            AddTaskFromEditor(dialog);
+        }
+    }
+
+    private void AddTaskFromEditor(TodoEditorDialog dialog, CloudListTab? tab = null)
+    {
+        if (tab is not null && !ViewModel.CloudTabs.Any(candidate => candidate.Id == tab.Id))
+        {
+            throw new InvalidOperationException("原提醒列表已不可用。");
         }
 
-        var item = new TodoItem
+        var item = tab?.CreateItem(dialog.TodoTitle, dialog.DueAt, dialog.Recurrence, dialog.IsImportant) ?? new TodoItem
         {
             Title = dialog.TodoTitle,
-            Note = dialog.TodoNote,
             DueAt = dialog.DueAt,
             Recurrence = dialog.Recurrence,
             IsImportant = dialog.IsImportant,
-            TagIndex = dialog.TagIndex,
         };
+        item.Note = dialog.TodoNote;
+        item.TagIndex = dialog.TagIndex;
         item.SetAppleTags(dialog.Tags);
 
-        foreach (var draft in dialog.Subtasks)
+        var reveal = tab is null || tab.Id == ViewModel.SelectedCloudListId;
+        ViewModel.AddItem(item, reveal);
+        if (dialog.Subtasks.Count > 0)
         {
-            var title = draft.Title.Trim();
-            if (title.Length == 0)
+            try
             {
-                continue;
+                ViewModel.ApplySubtasks(item, dialog.Subtasks);
             }
-
-            item.Subtasks.Add(new SubtaskItem
+            catch (Exception exception)
             {
-                Title = title,
-                Note = (draft.Note ?? string.Empty).Trim(),
-                IsDone = draft.Done,
-                DueAt = draft.DueAt,
-                SortOrder = item.Subtasks.Count,
-            });
-            item.Subtasks[^1].SetAppleTags(draft.AppleTags);
+                ReloadAppleList();
+                ShowAlert($"待办已保存，子任务未全部保存：{exception.Message}");
+            }
         }
 
-        ViewModel.AddItem(item);
         UpdateFilterVisuals();
-        ScrollTodoListToEnd();
+        if (reveal)
+        {
+            ScrollTodoListToEnd();
+        }
     }
 
     /// <summary>
@@ -255,6 +261,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             _editor = null;
+            DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
         }
     }
 

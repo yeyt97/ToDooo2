@@ -87,8 +87,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string SelectedCloudListId => _selectedCloudListId;
 
-    public string? SelectedCloudListColor =>
-        CloudTabs.FirstOrDefault(tab => tab.Id == _selectedCloudListId)?.Color;
+    public CloudListTab? SelectedCloudTab => CloudTabs.FirstOrDefault(tab => tab.Id == _selectedCloudListId);
+
+    public string? SelectedCloudListColor => SelectedCloudTab?.Color;
 
     public IReadOnlyList<string> CollapsedCloudListIds =>
         _collapsedCloudListIds.OrderBy(id => id, StringComparer.Ordinal).ToArray();
@@ -195,7 +196,6 @@ public sealed partial class MainViewModel : ObservableObject
                     Color = info.Color,
                     Rank = info.Rank,
                     IsSelected = info.Id == selected,
-                    Count = _all.Count(item => !item.IsDone && item.CloudListId == info.Id),
                 });
             }
         }
@@ -219,6 +219,10 @@ public sealed partial class MainViewModel : ObservableObject
         if (TabbedListMode && selectionChanged)
         {
             ApplyFilter();
+        }
+        else if (rebuild)
+        {
+            RefreshCounts();
         }
     }
 
@@ -574,9 +578,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         // 已经显示全部：把新条目按排序位置插进去就好。
         // 不要走 Clear + 重新填充——那会让 ListView 拆掉所有容器重建，列表闪一下、滚动位置也归零。
-        SyncVisible(item);
-        RefreshCounts();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void SetDone(TodoItem item, bool done)
@@ -657,8 +659,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         item.Title = title;
         _repository.Update(item);
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void SetTag(TodoItem item, int tagIndex)
@@ -670,9 +671,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         item.TagIndex = tagIndex;
         _repository.Update(item);
-        SyncVisible(item);
-        RefreshCounts();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void ToggleImportant(TodoItem item)
@@ -682,9 +681,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         // 只有「重要」视图里取消标记才会让条目离开列表，交给 SyncVisible 单独摘掉那一行，
         // 其余情况列表不动，避免重建把悬停状态一起冲掉。
-        SyncVisible(item);
-        RefreshCounts();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public TodoItem Delete(TodoItem item)
@@ -769,9 +766,7 @@ public sealed partial class MainViewModel : ObservableObject
         _repository.Update(item);
 
         // 编辑只可能让这一条变显或变隐（标签/重要变化），按需增删一行，不重建列表。
-        SyncVisible(item);
-        RefreshCounts();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     /// <summary>主窗口子任务就地改名；空内容视为放弃修改。</summary>
@@ -790,8 +785,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         // 搜索会匹配子任务标题，改完要重新判断这条主任务是否还该留在当前视图里。
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void AddSubtask(TodoItem item, string title)
@@ -822,8 +816,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         item.Subtasks.Add(subtask);
         item.RaiseSubtasksChanged();
-        NotifySubtaskExpansionChanged();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void SetSubtaskDone(TodoItem item, SubtaskItem subtask, bool done)
@@ -840,7 +833,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         item.RaiseSubtasksChanged();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void UpdateSubtask(
@@ -876,8 +869,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         item.RaiseSubtasksChanged();
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     /// <summary>给子任务设置或清除截止时间。</summary>
@@ -895,8 +887,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         item.RaiseSubtasksChanged();
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void DeleteSubtask(TodoItem item, SubtaskItem subtask)
@@ -915,9 +906,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         item.RaiseSubtasksChanged();
         // 搜索命中子任务时，删掉这一条可能让整条待办不再匹配。
-        SyncVisible(item);
-        NotifySubtaskExpansionChanged();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     /// <summary>改到另一天：保留原来的时分，清掉提醒/推迟状态，按需重新过滤。</summary>
@@ -938,8 +927,7 @@ public sealed partial class MainViewModel : ObservableObject
         item.DueNotified = false;
         item.SnoozeUntil = null;
         _repository.Update(item);
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     /// <summary>给无截止日期的待办指定具体日期和时间。</summary>
@@ -949,8 +937,7 @@ public sealed partial class MainViewModel : ObservableObject
         item.DueNotified = false;
         item.SnoozeUntil = null;
         _repository.Update(item);
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     /// <summary>把待办移回无截止日期。</summary>
@@ -960,8 +947,7 @@ public sealed partial class MainViewModel : ObservableObject
         item.DueNotified = false;
         item.SnoozeUntil = null;
         _repository.Update(item);
-        SyncVisible(item);
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public sealed record OverdueSnapshot(TodoItem Item, SubtaskItem? Subtask, DateTime? OldDueAt);
@@ -1172,9 +1158,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         item.RaiseSubtasksChanged();
-        SyncVisible(item);
-        NotifySubtaskExpansionChanged();
-        NotifyDataChanged();
+        SyncChangedItem(item);
     }
 
     public void SetSearch(string? query)
@@ -1734,6 +1718,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private void SyncChangedItem(TodoItem item)
+    {
+        SyncVisible(item);
+        RefreshCounts();
+        NotifyDataChanged();
+    }
+
     /// <summary>
     /// 只针对单个条目做增量更新：该显示的按顺序插进去，不该显示的就摘掉。
     /// 相比 ApplyFilter 的 Clear + 重新填充，列表不会整片重建，也就不会闪。
@@ -1776,13 +1767,19 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var active = 0;
         var important = 0;
+        var now = Clock();
         var pendingByList = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var item in _all)
         {
-            if (!item.IsDone)
+            if (item.IsDone)
             {
-                active++;
-                if (item.IsImportant) important++;
+                continue;
+            }
+
+            active++;
+            if (item.IsImportant) important++;
+            if (SelectedSmartView < 0 || MatchesSmartView(item, (SmartView)SelectedSmartView, now))
+            {
                 pendingByList[item.CloudListId] = pendingByList.GetValueOrDefault(item.CloudListId) + 1;
             }
         }
@@ -1804,17 +1801,9 @@ public sealed partial class MainViewModel : ObservableObject
         NotifySubtaskExpansionChanged();
     }
 
-    private bool MatchesSmartView(TodoItem item, bool allowCompleted)
+    private static bool MatchesSmartView(TodoItem item, SmartView view, DateTime now)
     {
-        // 智能视图只看未完成的；已完成的不再占日期。
-        if (item.IsDone && !allowCompleted)
-        {
-            return false;
-        }
-
-        var now = Clock();
         var today = now.Date;
-        var view = (SmartView)SelectedSmartView;
         return MatchesSmartViewDate(item.DueAt, view, now, today) ||
             item.Subtasks.Any(subtask => !subtask.IsDone && MatchesSmartViewDate(subtask.DueAt, view, now, today));
     }
@@ -1822,12 +1811,10 @@ public sealed partial class MainViewModel : ObservableObject
     public int CountSmartView(SmartView view)
     {
         var now = Clock();
-        var today = now.Date;
         return _all.Count(item =>
             !item.IsDone &&
             MatchesSmartViewScope(item) &&
-            (MatchesSmartViewDate(item.DueAt, view, now, today) ||
-             item.Subtasks.Any(subtask => !subtask.IsDone && MatchesSmartViewDate(subtask.DueAt, view, now, today))));
+            MatchesSmartView(item, view, now));
     }
 
     private bool MatchesSmartViewScope(TodoItem item)
@@ -1896,7 +1883,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         // 智能视图只在未完成类视图里生效；「已完成」里不参与筛选。
-        if (Filter != TodoFilter.Done && SelectedSmartView >= 0 && !MatchesSmartView(item, allowCompleted))
+        if (Filter != TodoFilter.Done && SelectedSmartView >= 0 &&
+            ((item.IsDone && !allowCompleted) || !MatchesSmartView(item, (SmartView)SelectedSmartView, Clock())))
         {
             return false;
         }

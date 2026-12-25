@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         BuildDoneRangeChips();
         BuildSmartViewChips();
         UpdateFilterVisuals();
+        ViewModel.DataChanged += (_, _) => QueueFilterRefresh();
 
         // 列表/滚动区会先把按下事件标记为已处理，贴边缩放要能看见这些被吞掉的事件。
         Root.AddHandler(

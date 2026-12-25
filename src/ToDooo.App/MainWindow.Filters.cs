@@ -287,7 +287,22 @@ public sealed partial class MainWindow : Window
         var done = ViewModel.Filter == TodoFilter.Done;
         var smartVisible = !done && _smartViewButtons.Count > 0;
         SmartViewPanel.Visibility = smartVisible ? Visibility.Visible : Visibility.Collapsed;
+        ClearSmartViewButton.Visibility = Bind.VisibleWhen(smartVisible && ViewModel.SelectedSmartView >= 0);
         DoneRangePanel.Visibility = done ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ClearSmartView_Click(object sender, RoutedEventArgs e)
+    {
+        var previous = _smartViewButtons.FirstOrDefault(button => button.Tag is SmartView view &&
+            (int)view == ViewModel.SelectedSmartView);
+        if (ClearSmartViewButton.FocusState == FocusState.Keyboard)
+        {
+            previous?.Focus(FocusState.Keyboard);
+        }
+        ClearMultiSelection();
+        ViewModel.ClearSmartView();
+        UpdateFilterVisuals();
+        Motion.Enter(TodoContentHost, vertical: 4);
     }
 
     private void SmartView_Click(object sender, RoutedEventArgs e)
@@ -347,8 +362,25 @@ public sealed partial class MainWindow : Window
         Motion.Enter(TodoContentHost, vertical: 4);
     }
 
+    private bool _filterRefreshQueued;
+
+    private void QueueFilterRefresh()
+    {
+        if (!_filterRefreshQueued)
+        {
+            _filterRefreshQueued = _dispatcher.TryEnqueue(() =>
+            {
+                if (_filterRefreshQueued && !_exiting)
+                {
+                    UpdateFilterVisuals();
+                }
+            });
+        }
+    }
+
     private void UpdateFilterVisuals()
     {
+        _filterRefreshQueued = false;
         UpdateListActions();
         UpdateSmartViewVisuals();
         UpdateFilterRowVisibility();

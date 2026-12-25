@@ -71,14 +71,13 @@ public sealed partial class MainWindow
         _icloudSyncFailed = false;
         _icloudSyncFailureMessage = string.Empty;
         UpdateCloudSyncStatus();
-        if (_cloudReorderInProgress || ViewModel.TabComposerActive)
+        if (_cloudReorderInProgress || ViewModel.TabComposerActive || _editor is not null)
         {
             _appleReloadDeferred = true;
             return;
         }
 
-        if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null ||
-            _editor is not null || _subtaskEditor is not null)
+        if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null || _subtaskEditor is not null)
         {
             return;
         }
@@ -91,7 +90,7 @@ public sealed partial class MainWindow
 
     private void FlushDeferredAppleReload()
     {
-        if (!_appleReloadDeferred || _cloudReorderInProgress || ViewModel.TabComposerActive)
+        if (!_appleReloadDeferred || _cloudReorderInProgress || ViewModel.TabComposerActive || _editor is not null)
         {
             return;
         }

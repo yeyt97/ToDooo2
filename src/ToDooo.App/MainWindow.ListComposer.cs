@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using ToDooo.Helpers;
-using ToDooo.Models;
+using ToDooo.Views;
 using Windows.System;
 using Windows.UI;
 
@@ -18,8 +18,15 @@ public sealed partial class MainWindow
     private int _composerVersion;
     private RectangleClip? _composerClip;
 
-    private void StartTabComposer()
+    private void StartTabComposer(string draft = "")
     {
+        if (_editor is not null)
+        {
+            TopmostDialogIfDocked(_editor);
+            _editor.Activate();
+            return;
+        }
+
         if (ViewModel.TabComposerActive)
         {
             TabAddBox.Focus(FocusState.Programmatic);
@@ -45,10 +52,14 @@ public sealed partial class MainWindow
             TintOpacity = Root.ActualTheme == ElementTheme.Dark ? 0.78 : 0.86,
             FallbackColor = surface,
         };
-        TabAddBox.Text = string.Empty;
+        TabAddBox.Text = draft;
         TabAddCard.Visibility = Visibility.Visible;
         UpdateComposerWidth();
         SetComposerOpen(true);
+        if (draft.Length > 0)
+        {
+            TabAddBox.Select(draft.Length, 0);
+        }
         if (!TabAddBox.Focus(FocusState.Programmatic))
         {
             var version = _composerVersion;
@@ -126,6 +137,39 @@ public sealed partial class MainWindow
         }
     }
 
+    private async void TabAddEditButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (!ViewModel.TabComposerActive || ViewModel.SelectedCloudTab is not { } tab)
+        {
+            return;
+        }
+
+        var draft = TabAddBox.Text;
+        var parsed = NaturalDateParser.ParseRich(draft.Trim(), DateTime.Now);
+        SetComposerOpen(false);
+        var version = _composerVersion;
+        try
+        {
+            var dialog = new TodoEditorDialog(_settings, parsed.Title, parsed.DueAt, parsed.Recurrence,
+                parsed.IsImportant, ViewModel.KnownAppleTags);
+            if (await ShowEditorAsync(dialog))
+            {
+                AddTaskFromEditor(dialog, tab);
+                return;
+            }
+        }
+        catch (Exception exception)
+        {
+            ShowAlert($"新建待办失败：{exception.Message}");
+        }
+
+        if (version == _composerVersion && tab.Id == ViewModel.SelectedCloudListId &&
+            SearchBar.Visibility != Visibility.Visible && !_exiting)
+        {
+            StartTabComposer(draft);
+        }
+    }
+
     private void CommitTabAddDraft()
     {
         if (!ViewModel.TabComposerActive)
@@ -134,21 +178,10 @@ public sealed partial class MainWindow
         }
 
         var title = TabAddBox.Text.Trim();
-        var tab = ViewModel.CloudTabs.FirstOrDefault(candidate => candidate.Id == ViewModel.SelectedCloudListId);
-        if (title.Length > 0 && tab is not null)
+        if (title.Length > 0 && ViewModel.SelectedCloudTab is { } tab)
         {
             var parsed = NaturalDateParser.ParseRich(title, DateTime.Now);
-            ViewModel.AddItem(new TodoItem
-            {
-                Title = parsed.Title,
-                DueAt = parsed.DueAt,
-                Recurrence = parsed.Recurrence,
-                IsImportant = parsed.IsImportant,
-                CloudListId = tab.Id,
-                CloudListTitle = tab.Title,
-                CloudListColor = tab.Color,
-                CloudListRank = tab.Rank,
-            });
+            ViewModel.AddItem(tab.CreateItem(parsed.Title, parsed.DueAt, parsed.Recurrence, parsed.IsImportant));
             UpdateFilterVisuals();
             ScrollTodoListToEnd();
         }
@@ -173,6 +206,7 @@ public sealed partial class MainWindow
         ViewModel.TabComposerActive = open;
         TabAddCard.IsHitTestVisible = open;
         TabAddBox.IsTabStop = open;
+        TabAddEditButton.IsTabStop = open;
         TabAddBox.IsReadOnly = !open;
         TabAddPlus.Opacity = open ? 0 : 1;
         TabAddCheckGlyph.Opacity = open ? 1 : 0;
@@ -182,7 +216,7 @@ public sealed partial class MainWindow
 
         var button = ElementCompositionPreview.GetElementVisual(FloatingAddButton);
         var surface = ElementCompositionPreview.GetElementVisual(TabAddCard);
-        var input = ElementCompositionPreview.GetElementVisual(TabAddBox);
+        var input = ElementCompositionPreview.GetElementVisual(TabAddContent);
         var radius = (float)FloatingAddButton.Height / 2;
         var scale = open ? 0.81f : 1f;
         var target = new Vector3(scale, scale, 1);

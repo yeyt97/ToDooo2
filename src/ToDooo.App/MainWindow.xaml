@@ -213,12 +213,33 @@
                 </Grid>
 
                 <Grid Grid.Row="1" Margin="12,0,12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <controls:WrapPanel
                         x:Name="SmartViewPanel"
                         HorizontalSpacing="2"
                         VerticalSpacing="2" />
+                    <Button
+                        x:Name="ClearSmartViewButton"
+                        Grid.Column="1"
+                        Height="28"
+                        Margin="4,0,0,0"
+                        VerticalAlignment="Top"
+                        AutomationProperties.Name="取消智能视图筛选"
+                        ToolTipService.ToolTip="取消智能视图筛选"
+                        Click="ClearSmartView_Click"
+                        Style="{StaticResource FlatIconButtonStyle}"
+                        Visibility="Collapsed">
+                        <Grid Width="18" Height="18" IsHitTestVisible="False">
+                            <Ellipse Fill="{ThemeResource SegmentSelectedBrush}" />
+                            <FontIcon FontSize="9" Glyph="&#xE711;" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Grid>
+                    </Button>
                     <controls:WrapPanel
                         x:Name="DoneRangePanel"
+                        Grid.ColumnSpan="2"
                         HorizontalSpacing="2"
                         VerticalSpacing="2"
                         Visibility="Collapsed" />
@@ -760,23 +781,37 @@
                         <Border
                             x:Name="TabAddCard"
                             HorizontalAlignment="Right"
-                            Padding="16,0,48,0"
+                            Padding="16,0,44,0"
                             CornerRadius="21"
                             Visibility="Collapsed">
-                            <TextBox
-                                x:Name="TabAddBox"
-                                FontSize="14"
-                                AutomationProperties.Name="任务标题"
-                                PlaceholderText="添加任务"
-                                VerticalContentAlignment="Center"
-                                TextWrapping="NoWrap"
-                                ScrollViewer.HorizontalScrollMode="Enabled"
-                                ScrollViewer.HorizontalScrollBarVisibility="Hidden"
-                                ScrollViewer.VerticalScrollBarVisibility="Hidden"
-                                KeyDown="TabAddBox_KeyDown"
-                                TextCompositionStarted="AddTextBox_TextCompositionStarted"
-                                TextCompositionEnded="AddTextBox_TextCompositionEnded"
-                                Style="{StaticResource AddTextBoxStyle}" />
+                            <Grid x:Name="TabAddContent" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox
+                                    x:Name="TabAddBox"
+                                    FontSize="14"
+                                    AutomationProperties.Name="任务标题"
+                                    VerticalContentAlignment="Center"
+                                    TextWrapping="NoWrap"
+                                    ScrollViewer.HorizontalScrollMode="Enabled"
+                                    ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                                    ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                    KeyDown="TabAddBox_KeyDown"
+                                    TextCompositionStarted="AddTextBox_TextCompositionStarted"
+                                    TextCompositionEnded="AddTextBox_TextCompositionEnded"
+                                    Style="{StaticResource AddTextBoxStyle}" />
+                                <Button
+                                    x:Name="TabAddEditButton"
+                                    Grid.Column="1"
+                                    AutomationProperties.Name="编辑待办详情"
+                                    ToolTipService.ToolTip="编辑待办详情"
+                                    Style="{StaticResource FlatIconButtonStyle}"
+                                    Click="TabAddEditButton_Click">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="14" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </Button>
+                            </Grid>
                         </Border>
                         <Button
                             x:Name="FloatingAddButton"
