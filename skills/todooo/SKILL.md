@@ -1,6 +1,6 @@
 ---
 name: todooo
-version: 2.4.1
+version: 2.4.2
 source: https://github.com/yeyt97/ToDooo2
 description: 通过 td 命令行管理本机 ToDooo2 的待办、子任务、提醒列表和日程（含 iCloud 双向同步）。当用户要求查看、添加、修改、完成、删除待办或子任务，管理 iCloud 提醒列表，或者查看、创建、删除、同步日历日程时使用。
 ---

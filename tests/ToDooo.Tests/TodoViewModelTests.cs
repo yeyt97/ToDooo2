@@ -2,6 +2,7 @@ using ToDooo.Models;
 using ToDooo.Services;
 using ToDooo.ViewModels;
 using Xunit;
+using System.Collections.Specialized;
 
 namespace ToDooo.Tests;
 
@@ -414,6 +415,58 @@ public sealed class TodoViewModelTests : IDisposable
 
         Assert.False(item.IsDone);
         Assert.Contains(item, viewModel.Items);
+    }
+
+    [Fact]
+    public void UncheckingDuringCompletionDelay_DoesNotRemoveOrReinsertVisibleItem()
+    {
+        var scheduler = new ManualRemovalScheduler();
+        var viewModel = new MainViewModel(_repository, scheduleRemoval: scheduler.Schedule);
+        viewModel.Load();
+        viewModel.SetHideCompleted(true);
+        viewModel.Add("前一条");
+        viewModel.Add("选中项");
+        viewModel.Add("后一条");
+        var item = viewModel.Items[1];
+        var originalOrder = viewModel.Items.ToArray();
+        var changes = new List<NotifyCollectionChangedEventArgs>();
+        viewModel.Items.CollectionChanged += (_, args) => changes.Add(args);
+
+        viewModel.SetDone(item, true);
+        viewModel.SetDone(item, false);
+        scheduler.FirePending();
+
+        Assert.False(item.IsDone);
+        Assert.Equal(originalOrder, viewModel.Items);
+        Assert.DoesNotContain(changes, args => args.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Reset);
+        Assert.Empty(changes);
+    }
+
+    [Fact]
+    public void UncheckingAfterCompletionDelay_RestoresPositionWithoutRemoveOrReset()
+    {
+        var scheduler = new ManualRemovalScheduler();
+        var viewModel = new MainViewModel(_repository, scheduleRemoval: scheduler.Schedule);
+        viewModel.Load();
+        viewModel.SetHideCompleted(true);
+        viewModel.Add("第一条");
+        viewModel.Add("第二条");
+        viewModel.Add("第三条");
+        var originalOrder = viewModel.Items.ToArray();
+        var middle = originalOrder[1];
+
+        viewModel.SetDone(middle, true);
+        scheduler.FirePending();
+        Assert.DoesNotContain(middle, viewModel.Items);
+
+        var changes = new List<NotifyCollectionChangedEventArgs>();
+        viewModel.Items.CollectionChanged += (_, args) => changes.Add(args);
+        viewModel.SetDone(middle, false);
+
+        Assert.Equal(originalOrder, viewModel.Items);
+        Assert.DoesNotContain(changes, args => args.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Reset);
+        Assert.Single(changes);
+        Assert.Equal(NotifyCollectionChangedAction.Add, changes[0].Action);
     }
 
     [Fact]

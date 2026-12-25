@@ -271,7 +271,7 @@ public sealed partial class MainWindow : Window
         if (sender is CheckBox { DataContext: TodoItem item } box)
         {
             ViewModel.SetDone(item, box.IsChecked == true);
-            // SetDone 会重建筛选视图，先把当前控件状态锁回数据值，避免模板复用时状态漂移。
+            // 先把当前控件状态锁回数据值，避免筛选切换或模板复用时状态漂移。
             box.IsChecked = item.IsDone;
             UpdateFilterVisuals();
         }

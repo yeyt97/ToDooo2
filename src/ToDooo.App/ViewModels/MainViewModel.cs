@@ -671,12 +671,11 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        // 原地增删或按完成状态重排位置：勾选完成自动沉底，取消完成浮回原序。
+        // 位置没变时保持原卡片不动；确需换位置时用 Move，避免 Remove + Insert 销毁重建导致闪烁。
         var existingIndex = Items.IndexOf(item);
         if (existingIndex >= 0 && Matches(item))
         {
-            Items.RemoveAt(existingIndex);
-            Items.Insert(IndexFor(item), item);
+            MoveVisibleItem(item, existingIndex);
         }
         else
         {
@@ -1777,25 +1776,43 @@ public sealed partial class MainViewModel : ObservableObject
         {
             Items.RemoveAt(index);
         }
+        else if (shouldShow)
+        {
+            MoveVisibleItem(item, index);
+        }
 
         UpdateListHeaders(Items.ToList());
     }
 
+    private void MoveVisibleItem(TodoItem item, int currentIndex)
+    {
+        var targetIndex = IndexFor(item, currentIndex);
+        if (targetIndex != currentIndex)
+        {
+            Items.Move(currentIndex, targetIndex);
+        }
+    }
+
     // 按 ApplyFilter 用的同一套排序键（未完成在前，其次 SortOrder，再其次 Id）算插入位置。
-    private int IndexFor(TodoItem item)
+    private int IndexFor(TodoItem item, int? excludingIndex = null)
     {
         for (var i = 0; i < Items.Count; i++)
         {
+            if (i == excludingIndex)
+            {
+                continue;
+            }
+
             var comparison = GroupItemsByList
                 ? CompareGroupedItems(item, Items[i])
                 : CompareItems(item, Items[i]);
             if (comparison < 0)
             {
-                return i;
+                return excludingIndex is { } excluded && i > excluded ? i - 1 : i;
             }
         }
 
-        return Items.Count;
+        return excludingIndex is { } lastExcluded ? Items.Count - 1 : Items.Count;
     }
 
     private void RefreshCounts()
