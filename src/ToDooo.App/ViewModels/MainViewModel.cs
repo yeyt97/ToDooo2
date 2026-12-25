@@ -827,7 +827,7 @@ public sealed partial class MainViewModel : ObservableObject
         SyncChangedItem(item);
     }
 
-    public void AddSubtask(TodoItem item, string title)
+    public void AddSubtask(TodoItem item, string title, IReadOnlyList<string>? appleTags = null)
     {
         title = title.Trim();
         if (title.Length == 0)
@@ -848,6 +848,11 @@ public sealed partial class MainViewModel : ObservableObject
             DueAt = dueAt,
             SortOrder = item.Subtasks.Count,
         };
+        if (appleTags is { Count: > 0 })
+        {
+            subtask.SetAppleTags(appleTags);
+        }
+
         if (item.Id > 0)
         {
             _repository.AddSubtask(item.Id, subtask);

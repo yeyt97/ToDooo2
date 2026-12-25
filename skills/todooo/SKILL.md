@@ -1,6 +1,6 @@
 ---
 name: todooo
-version: 2.4.2
+version: 2.5.0
 source: https://github.com/yeyt97/ToDooo2
 description: 通过 td 命令行管理本机 ToDooo2 的待办、子任务、提醒列表和日程（含 iCloud 双向同步）。当用户要求查看、添加、修改、完成、删除待办或子任务，管理 iCloud 提醒列表，或者查看、创建、删除、同步日历日程时使用。
 ---
@@ -26,11 +26,15 @@ td schema --json
 # 新建（支持 ISO 时间或中文自然语言；建议 Agent 重试时带 --dedupe-key）
 td todo add "写周报" --due "明天 9:00" --important --note "附上周数据" --tag 工作 --dedupe-key "agent-20261211-01" --json
 
+# 标签（--tag 是 iCloud 提醒事项文本标签，不要求预先存在；可重复传或用逗号分隔）
+td todo add "整理发票" --tag 财务 --tag 2026 --json
+
 # 新建到指定 iCloud 提醒列表（--list 收列表名称或 ID）
 td todo add "买咖啡豆" --list "生活" --json
 
-# 列表（filter: all | open | done | overdue | today）
+# 列表（filter: all | open | done | overdue | today；--tag 按文本标签筛选，多个需同时满足）
 td todo list --filter open --limit 50 --json
+td todo list --tag 财务 --json
 td todo list --search "周报" --json
 td todo list --list "工作" --json
 
@@ -39,6 +43,9 @@ td todo show 12 --json
 
 # 修改（只改传入的字段；--clear-due 清除截止时间）
 td todo update 12 --title "新标题" --due "2026-12-15 18:00" --json
+
+# 修改标签（--tag 替换全部标签，--tag "" 清空；--add-tag 追加，--remove-tag 移除）
+td todo update 12 --add-tag 紧急 --remove-tag 待整理 --json
 
 # 把待办真正迁移到另一个 iCloud 提醒列表
 td todo update 12 --list "工作" --json
@@ -67,9 +74,9 @@ td lists delete "学习计划" --force --json
 ### 子任务（Subtask）
 子任务按父待办内从 `1` 开始的序号定位（与 `td todo show` 显示一致），支持标题、备注、截止时间、完成态全部字段：
 ```powershell
-td todo subtask add 12 "收集数据" --due "明天 10:00" --note "先拉上月报表" --json
+td todo subtask add 12 "收集数据" --due "明天 10:00" --note "先拉上月报表" --tag 资料 --json
 td todo subtask list 12 --json
-td todo subtask update 12 1 --title "整理数据" --due "后天 12:00" --note "含同比增长" --done false --json
+td todo subtask update 12 1 --title "整理数据" --due "后天 12:00" --note "含同比增长" --tag 核对 --done false --json
 td todo subtask update 12 1 --clear-due --json
 td todo subtask done 12 1 --json
 td todo subtask undone 12 1 --json
@@ -106,6 +113,7 @@ td cal sync --json
 
 - **时间**：输入和输出均为本地时间。输入支持 `2026-12-12 09:00`、`明天 9:00`、`周五`、`3天后`；输出为带时区偏移的 ISO 8601。
 - **幂等**：新建待办传 `--dedupe-key <唯一键>`，重复调用不会插第二条，返回 `deduplicated: true`。
+- **标签**：`--tag` 对应 iCloud 提醒事项的文本标签，新名字会自动创建（限文字、数字、`_`、`-`，最长 128 字符），JSON 中见 `tags` 字段；`--color-tag` 才是旧版 0–7 的本地颜色标签。
 - **破坏性操作**：`todo delete`、`todo subtask delete`、`cal delete`、`lists delete` 必须带 `--force`；调用前先确认用户意图。删除提醒列表会同时删除列表里的全部提醒事项。
 - **退出码**：
   - `0`：成功

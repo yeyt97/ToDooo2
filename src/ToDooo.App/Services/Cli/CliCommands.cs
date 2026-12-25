@@ -192,7 +192,12 @@ public sealed class CliCommands
 
         if (args.Has("tag"))
         {
-            item.TagIndex = ResolveTag(args.Text("tag"));
+            item.SetAppleTags(ParseTagInput(args, "tag", forFilter: false, item.AppleTags));
+        }
+
+        if (args.Has("color-tag"))
+        {
+            item.TagIndex = ResolveColorTag(args.Text("color-tag"));
         }
 
         // revealInList: false —— 命令行插入不该把用户正在看的筛选切回「全部」。
@@ -238,8 +243,18 @@ public sealed class CliCommands
 
         if (args.Has("tag"))
         {
-            var tag = ResolveTag(args.Text("tag"));
-            items = items.Where(item => item.TagIndex == tag);
+            var query = ParseTagInput(args, "tag", forFilter: true, Array.Empty<string>());
+            if (query.Count > 0)
+            {
+                items = items.Where(item => query.All(tag =>
+                    item.AppleTags.Contains(tag, StringComparer.OrdinalIgnoreCase)));
+            }
+        }
+
+        if (args.Has("color-tag"))
+        {
+            var colorTag = ResolveColorTag(args.Text("color-tag"));
+            items = items.Where(item => item.TagIndex == colorTag);
         }
 
         var search = args.Text("search");
@@ -280,9 +295,12 @@ public sealed class CliCommands
 
         var recurrence = args.Has("repeat") ? ParseRecurrence(args.Text("repeat")) : item.Recurrence;
         var important = args.Has("important") ? args.Flag("important") : item.IsImportant;
-        var tag = args.Has("tag") ? ResolveTag(args.Text("tag")) : item.TagIndex;
+        var colorTag = args.Has("color-tag") ? ResolveColorTag(args.Text("color-tag")) : item.TagIndex;
+        var appleTags = args.Has("tag") || args.Has("add-tag") || args.Has("remove-tag")
+            ? ParseTagInput(args, "tag", forFilter: false, item.AppleTags)
+            : item.AppleTags;
 
-        _viewModel.ApplyEdit(item, title, due, recurrence, important, tag, note);
+        _viewModel.ApplyEdit(item, title, due, recurrence, important, colorTag, note, appleTags);
 
         if (args.Has("list"))
         {
@@ -361,7 +379,10 @@ public sealed class CliCommands
         }
 
         var countBefore = parent.Subtasks.Count;
-        _viewModel.AddSubtask(parent, title);
+        var appleTags = args.Has("tag")
+            ? ParseTagInput(args, "tag", forFilter: false, Array.Empty<string>())
+            : null;
+        _viewModel.AddSubtask(parent, title, appleTags);
 
         if (parent.Subtasks.Count > countBefore &&
             (args.Has("note") || args.Has("due") || args.Has("done")))
@@ -418,7 +439,10 @@ public sealed class CliCommands
         }
 
         var done = args.Has("done") ? args.Flag("done") : subtask.IsDone;
-        _viewModel.UpdateSubtask(parent, subtask, title, note, due, done);
+        var appleTags = args.Has("tag")
+            ? ParseTagInput(args, "tag", forFilter: false, subtask.AppleTags)
+            : subtask.AppleTags;
+        _viewModel.UpdateSubtask(parent, subtask, title, note, due, done, appleTags);
         return new TodoResultDto { Todo = ToDto(parent) };
     }
 
@@ -1035,16 +1059,16 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.add",
-                Usage = "td todo add <标题> [--list <列表名|id>] [--due 明天9点] [--note ...] [--important] [--tag ...] [--repeat ...] [--dedupe-key ...]",
-                Summary = "新建待办；--list 指定 iCloud 提醒列表，带 --dedupe-key 时同样的键只落一条",
-                Args = new List<string> { "title", "list", "note", "due", "important", "tag", "repeat", "dedupe-key" },
+                Usage = "td todo add <标题> [--list <列表名|id>] [--due 明天9点] [--note ...] [--important] [--tag <标签>] [--repeat ...] [--dedupe-key ...]",
+                Summary = "新建待办；--tag 是 iCloud 文本标签（可直接新建，可重复传或用逗号分隔），--list 指定列表",
+                Args = new List<string> { "title", "list", "note", "due", "important", "tag", "color-tag", "repeat", "dedupe-key" },
             },
             new()
             {
                 Cmd = "todo.list",
-                Usage = "td todo list [--list <列表名|id>] [--filter all|open|done|overdue|today] [--tag ...] [--search ...] [--limit N]",
-                Summary = "列待办，按界面排序；--list 只看某个 iCloud 提醒列表",
-                Args = new List<string> { "list", "filter", "tag", "search", "limit" },
+                Usage = "td todo list [--list <列表名|id>] [--filter all|open|done|overdue|today] [--tag <标签>] [--search ...] [--limit N]",
+                Summary = "列待办；--tag 按 iCloud 文本标签筛选（多个标签需同时满足）",
+                Args = new List<string> { "list", "filter", "tag", "color-tag", "search", "limit" },
             },
             new()
             {
@@ -1056,9 +1080,9 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.update",
-                Usage = "td todo update <id> [--list <列表名|id>] [--title ...] [--note ...] [--due ...] [--clear-due] [--important ...] [--tag ...] [--repeat ...]",
-                Summary = "只改给出的字段；--list 会把待办真正迁移到另一个 iCloud 列表",
-                Args = new List<string> { "id", "list", "title", "note", "due", "clear-due", "important", "tag", "repeat" },
+                Usage = "td todo update <id> [--list <列表名|id>] [--title ...] [--note ...] [--due ...] [--clear-due] [--important ...] [--tag <标签>] [--repeat ...]",
+                Summary = "只改给出的字段；--tag 替换标签（空字符串清除标签，--add-tag 追加，--remove-tag 移除）；--list 迁移列表",
+                Args = new List<string> { "id", "list", "title", "note", "due", "clear-due", "important", "tag", "add-tag", "remove-tag", "color-tag", "repeat" },
             },
             new()
             {
@@ -1084,9 +1108,9 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.subtask.add",
-                Usage = "td todo subtask add <id> <标题> [--due ...] [--note ...] [--done]",
+                Usage = "td todo subtask add <id> <标题> [--due ...] [--note ...] [--tag ...] [--done]",
                 Summary = "加子任务（支持截止时间、备注与完成态）",
-                Args = new List<string> { "todo", "title", "due", "note", "done" },
+                Args = new List<string> { "todo", "title", "due", "note", "tag", "done" },
             },
             new()
             {
@@ -1098,9 +1122,9 @@ public sealed class CliCommands
             new()
             {
                 Cmd = "todo.subtask.update",
-                Usage = "td todo subtask update <id> <序号> [--title ...] [--note ...] [--due ...] [--clear-due] [--done true|false]",
+                Usage = "td todo subtask update <id> <序号> [--title ...] [--note ...] [--due ...] [--clear-due] [--tag ...] [--done true|false]",
                 Summary = "修改子任务的任意字段",
-                Args = new List<string> { "todo", "index", "title", "note", "due", "clear-due", "done" },
+                Args = new List<string> { "todo", "index", "title", "note", "due", "clear-due", "tag", "done" },
             },
             new()
             {
@@ -1310,8 +1334,96 @@ public sealed class CliCommands
             $"不认识的 --repeat：{other}（可选 none / daily / weekly / monthly）。"),
     };
 
-    /// <summary>标签可以给下标（0 起），也可以给设置里配的名字。</summary>
-    private int ResolveTag(string? text)
+    /// <summary>
+    /// 解析 iCloud 文本标签：--tag 可重复传入或用逗号分隔，不存在的新标签直接创建。
+    /// forFilter=false 时：--tag 替换（空值清空），--add-tag 追加，--remove-tag 移除。
+    /// </summary>
+    private static IReadOnlyList<string> ParseTagInput(
+        CliArgs args,
+        string name,
+        bool forFilter,
+        IReadOnlyList<string> current)
+    {
+        var options = forFilter ? new[] { name } : new[] { name, "add-tag", "remove-tag" };
+        foreach (var option in options)
+        {
+            if (args.IsBoolean(option))
+            {
+                throw new CliException(CliErrorCodes.Usage, $"--{option} 需要标签名；清除全部标签请传 --{option} \"\"。");
+            }
+        }
+
+        var result = new List<string>(current);
+        var replace = !forFilter && args.Has(name);
+        var additions = new List<string>();
+        var removals = new List<string>();
+
+        foreach (var raw in args.Texts(name))
+        {
+            additions.AddRange(SplitTagValues(raw));
+        }
+
+        if (!forFilter)
+        {
+            foreach (var raw in args.Texts("add-tag"))
+            {
+                additions.AddRange(SplitTagValues(raw));
+            }
+
+            foreach (var raw in args.Texts("remove-tag"))
+            {
+                removals.AddRange(SplitTagValues(raw));
+            }
+        }
+
+        if (replace)
+        {
+            result.Clear();
+        }
+
+        foreach (var tag in additions)
+        {
+            if (!result.Contains(tag, StringComparer.OrdinalIgnoreCase))
+            {
+                result.Add(tag);
+            }
+        }
+
+        foreach (var tag in removals)
+        {
+            result.RemoveAll(existing => string.Equals(existing, tag, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return result;
+    }
+
+    private static IEnumerable<string> SplitTagValues(string? raw)
+    {
+        var trimmed = (raw ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            yield break;
+        }
+
+        var parts = trimmed
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .SelectMany(part => part.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        foreach (var part in parts)
+        {
+            var name = part.TrimStart('#').Trim();
+            var state = new AppleTagEditorState();
+            if (!state.TryAdd(name))
+            {
+                throw new CliException(CliErrorCodes.InvalidInput,
+                    $"标签「{part}」无效：仅支持文字、数字、下划线和连字符，最长 128 个字符。");
+            }
+
+            yield return state.Tags[0];
+        }
+    }
+
+    /// <summary>旧版本地颜色标签：可以给下标（0 起）或设置里配的名字。</summary>
+    private int ResolveColorTag(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -1346,6 +1458,16 @@ public sealed class CliCommands
         throw new CliException(CliErrorCodes.InvalidInput, $"没有叫「{trimmed}」的标签。");
     }
 
+    private static string? ResolveColorTagName(TodoItem item, Func<int, string> tagName)
+    {
+        if (item.TagIndex < 0 || string.IsNullOrWhiteSpace(item.CloudListId) is false)
+        {
+            return null;
+        }
+
+        return tagName(item.TagIndex);
+    }
+
     private TodoDto ToDto(TodoItem item) => new()
     {
         Id = item.Id,
@@ -1357,6 +1479,7 @@ public sealed class CliCommands
         Done = item.IsDone,
         Important = item.IsImportant,
         Due = item.DueAt is { } due ? FormatTime(due) : null,
+        Tags = item.AppleTags.ToList(),
         Recurrence = item.Recurrence switch
         {
             TodoRecurrence.Daily => "daily",
@@ -1365,7 +1488,7 @@ public sealed class CliCommands
             _ => "none",
         },
         Tag = item.TagIndex,
-        TagName = item.TagIndex >= 0 ? _tagName(item.TagIndex) : null,
+        TagName = ResolveColorTagName(item, _tagName),
         CreatedAt = FormatTime(item.CreatedAt),
         CompletedAt = item.CompletedAt is { } completed ? FormatTime(completed) : null,
         Subtasks = item.Subtasks.Select(subtask => new SubtaskDto
@@ -1375,6 +1498,7 @@ public sealed class CliCommands
             Note = string.IsNullOrWhiteSpace(subtask.Note) ? null : subtask.Note,
             Done = subtask.IsDone,
             Due = subtask.DueAt is { } subtaskDue ? FormatTime(subtaskDue) : null,
+            Tags = subtask.AppleTags.ToList(),
         }).ToList(),
     };
 

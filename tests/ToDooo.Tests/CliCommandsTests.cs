@@ -96,6 +96,90 @@ public sealed class CliCommandsTests : IDisposable
     }
 
     [Fact]
+    public void Tag_AcceptsNewNamesFiltersAndSupportsIncrementalEdits()
+    {
+        var added = Add("带新标签的任务", ("tag", "全新标签, #紧急"));
+        Assert.Equal(new[] { "全新标签", "紧急" }, added.Tags);
+
+        var filtered = Assert.IsType<TodoListDto>(Run(Request("todo.list", new Dictionary<string, object?>
+        {
+            ["tag"] = new object[] { "紧急", "全新标签" },
+        })));
+        Assert.Single(filtered.Todos);
+
+        Assert.Empty(Assert.IsType<TodoListDto>(Run(Request("todo.list", new Dictionary<string, object?>
+        {
+            ["tag"] = "不存在的标签",
+        }))).Todos);
+
+        var updated = Assert.IsType<TodoResultDto>(Run(Request("todo.update", new Dictionary<string, object?>
+        {
+            ["id"] = added.Id,
+            ["add-tag"] = "新追加",
+            ["remove-tag"] = "#紧急",
+        }))).Todo;
+        Assert.Equal(new[] { "全新标签", "新追加" }, updated.Tags);
+
+        var replaced = Assert.IsType<TodoResultDto>(Run(Request("todo.update", new Dictionary<string, object?>
+        {
+            ["id"] = added.Id,
+            ["tag"] = "替换后",
+        }))).Todo;
+        Assert.Equal(new[] { "替换后" }, replaced.Tags);
+
+        var cleared = Assert.IsType<TodoResultDto>(Run(Request("todo.update", new Dictionary<string, object?>
+        {
+            ["id"] = added.Id,
+            ["tag"] = "",
+        }))).Todo;
+        Assert.Empty(cleared.Tags);
+    }
+
+    [Fact]
+    public void Tag_RejectsInvalidCharactersAndBareSwitch()
+    {
+        var invalid = Assert.Throws<CliException>(() => Add("坏标签", ("tag", "bad/tag")));
+        Assert.Equal(CliErrorCodes.InvalidInput, invalid.Code);
+
+        var bare = Assert.Throws<CliException>(() => Add("裸开关", ("tag", true)));
+        Assert.Equal(CliErrorCodes.Usage, bare.Code);
+    }
+
+    [Fact]
+    public void ColorTag_RemainsAvailableSeparately()
+    {
+        var added = Add("颜色标签", ("color-tag", "2"));
+        Assert.Equal(2, added.Tag);
+
+        var filtered = Assert.IsType<TodoListDto>(Run(Request("todo.list", new Dictionary<string, object?>
+        {
+            ["color-tag"] = "2",
+        })));
+        Assert.Single(filtered.Todos);
+    }
+
+    [Fact]
+    public void Subtask_SupportsAppleTags()
+    {
+        var parent = Add("父任务");
+        var withSubtask = Assert.IsType<TodoResultDto>(Run(Request("todo.subtask.add", new Dictionary<string, object?>
+        {
+            ["todo"] = parent.Id,
+            ["title"] = "子任务",
+            ["tag"] = "子标签",
+        }))).Todo;
+        Assert.Equal(new[] { "子标签" }, Assert.Single(withSubtask.Subtasks).Tags);
+
+        var updated = Assert.IsType<TodoResultDto>(Run(Request("todo.subtask.update", new Dictionary<string, object?>
+        {
+            ["todo"] = parent.Id,
+            ["index"] = 1,
+            ["tag"] = "新子标签",
+        }))).Todo;
+        Assert.Equal(new[] { "新子标签" }, Assert.Single(updated.Subtasks).Tags);
+    }
+
+    [Fact]
     public void Done_ThenUndone_TogglesTheSameItem()
     {
         var added = Add("打勾");

@@ -119,6 +119,10 @@ public sealed class CliArgs
 
     public bool Has(string name) => _values.ContainsKey(name);
 
+    public bool IsBoolean(string name) =>
+        _values.TryGetValue(name, out var value) &&
+        value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
     /// <summary>取字符串；数字和布尔会被转成文本，方便客户端把 --limit 50 当字符串传。</summary>
     public string? Text(string name)
     {
@@ -133,6 +137,25 @@ public sealed class CliArgs
             JsonValueKind.Null or JsonValueKind.Undefined => null,
             _ => value.GetRawText(),
         };
+    }
+
+    /// <summary>取多值参数（例如可重复传入的 --tag）：数组逐项返回，单值返回一项。</summary>
+    public IReadOnlyList<string> Texts(string name)
+    {
+        if (!_values.TryGetValue(name, out var value))
+        {
+            return Array.Empty<string>();
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            return value.EnumerateArray()
+                .Select(element => element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : element.GetRawText())
+                .ToArray();
+        }
+
+        var single = Text(name);
+        return single is null ? Array.Empty<string>() : new[] { single };
     }
 
     public long? Number(string name)
@@ -198,6 +221,9 @@ public sealed class SubtaskDto
     public bool Done { get; set; }
 
     public string? Due { get; set; }
+
+    /// <summary>iCloud 文本标签；没有标签时为空数组。</summary>
+    public List<string> Tags { get; set; } = new();
 }
 
 public sealed class TodoDto
@@ -225,8 +251,13 @@ public sealed class TodoDto
     /// <summary>none / daily / weekly / monthly。</summary>
     public string Recurrence { get; set; } = "none";
 
+    /// <summary>iCloud 提醒事项的文本标签（可任意新建）。</summary>
+    public List<string> Tags { get; set; } = new();
+
+    /// <summary>旧版本地颜色标签下标（0–7），无则为 -1。</summary>
     public int Tag { get; set; } = -1;
 
+    /// <summary>旧版本地颜色标签名称。</summary>
     public string? TagName { get; set; }
 
     public string? CreatedAt { get; set; }

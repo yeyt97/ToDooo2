@@ -126,19 +126,18 @@ internal static class CliEntry
             var separator = body.IndexOf('=');
             if (separator > 0)
             {
-                flags[body[..separator].ToLowerInvariant()] =
-                    JsonSerializer.SerializeToElement(body[(separator + 1)..], CliProtocol.Json);
+                AccumulateFlag(flags, body[..separator].ToLowerInvariant(), body[(separator + 1)..]);
                 continue;
             }
 
             // --name value / --name（布尔开关）
             if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
-                flags[name] = JsonSerializer.SerializeToElement(args[++i], CliProtocol.Json);
+                AccumulateFlag(flags, name, args[++i]);
                 continue;
             }
 
-            flags[name] = JsonSerializer.SerializeToElement(true, CliProtocol.Json);
+            AccumulateFlag(flags, name, null);
         }
 
         if (positional.Count == 0)
@@ -241,6 +240,33 @@ internal static class CliEntry
         flags.Remove("no-start");
 
         return new CliRequest { Cmd = command, Args = flags };
+    }
+
+    private static void AccumulateFlag(Dictionary<string, JsonElement> flags, string name, string? value)
+    {
+        if (name is not ("tag" or "add-tag" or "remove-tag"))
+        {
+            flags[name] = value is null
+                ? JsonSerializer.SerializeToElement(true, CliProtocol.Json)
+                : JsonSerializer.SerializeToElement(value, CliProtocol.Json);
+            return;
+        }
+
+        var values = new List<string>();
+        if (flags.TryGetValue(name, out var existing))
+        {
+            if (existing.ValueKind == JsonValueKind.Array)
+            {
+                values.AddRange(existing.EnumerateArray().Select(element => element.GetString() ?? string.Empty));
+            }
+            else if (existing.ValueKind == JsonValueKind.String)
+            {
+                values.Add(existing.GetString() ?? string.Empty);
+            }
+        }
+
+        values.Add(value ?? string.Empty);
+        flags[name] = JsonSerializer.SerializeToElement(values, CliProtocol.Json);
     }
 
     private static bool WantsJson(string[] args) => HasToken(args, "--json") || Console.IsOutputRedirected;
@@ -458,7 +484,11 @@ internal static class CliEntry
                 parts.Add(PrettyTime(todo.Due));
             }
 
-            if (!string.IsNullOrWhiteSpace(todo.TagName))
+            if (todo.Tags.Count > 0)
+            {
+                parts.Add(string.Join(" ", todo.Tags.Select(tag => "#" + tag)));
+            }
+            else if (!string.IsNullOrWhiteSpace(todo.TagName))
             {
                 parts.Add(todo.TagName);
             }
@@ -495,7 +525,11 @@ internal static class CliEntry
             Console.Out.WriteLine($"    重复  {todo.Recurrence}");
         }
 
-        if (!string.IsNullOrWhiteSpace(todo.TagName))
+        if (todo.Tags.Count > 0)
+        {
+            Console.Out.WriteLine($"    标签  {string.Join("  ", todo.Tags.Select(tag => "#" + tag))}");
+        }
+        else if (!string.IsNullOrWhiteSpace(todo.TagName))
         {
             Console.Out.WriteLine($"    标签  {todo.TagName}");
         }
@@ -519,6 +553,10 @@ internal static class CliEntry
             if (!string.IsNullOrWhiteSpace(subtask.Note))
             {
                 Console.Out.WriteLine($"       备注  {subtask.Note}");
+            }
+            if (subtask.Tags.Count > 0)
+            {
+                Console.Out.WriteLine($"       标签  {string.Join("  ", subtask.Tags.Select(tag => "#" + tag))}");
             }
         }
     }
@@ -702,9 +740,9 @@ internal static class CliEntry
               td todo done <id> / td todo undone <id>     勾选 / 取消勾选
               td todo delete <id> --force                 删除（必须显式确认）
 
-              td todo subtask add <id> <标题> [选项]       加子任务（支持 --due / --note / --done）
+              td todo subtask add <id> <标题> [选项]       加子任务（支持 --due / --note / --tag / --done）
               td todo subtask list <id>                   列子任务
-              td todo subtask update <id> <序号> [选项]    改子任务（--title / --note / --due / --clear-due / --done）
+              td todo subtask update <id> <序号> [选项]    改子任务（--title / --note / --due / --clear-due / --tag / --done）
               td todo subtask done <id> <序号>            勾选第 N 个子任务（undone 同理）
               td todo subtask rename <id> <序号> <标题>   改子任务标题
               td todo subtask delete <id> <序号> --force  删子任务
@@ -727,7 +765,11 @@ internal static class CliEntry
               --note <文本>       备注
               --due <时间>        截止时间：2026-12-12 09:00 / 明天 9:00 / 周五 / 3天后
               --important         标记重要
-              --tag <名字|下标>   标签
+              --tag <标签>        iCloud 文本标签（不存在会自动新建；可重复传或逗号分隔；
+                                  update 时替换原标签，空字符串清除全部标签）
+              --add-tag <标签>    给已有标签追加（todo update）
+              --remove-tag <标签> 移除指定标签（todo update）
+              --color-tag <名字|下标> 旧版本地颜色标签（0-7 或设置中的名字）
               --list <名字|ID>    指定 iCloud 提醒列表（todo add / list / update）
               --repeat <周期>     none / daily / weekly / monthly
               --clear-due         清掉截止时间（配合 todo update）
