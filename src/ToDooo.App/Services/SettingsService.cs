@@ -227,6 +227,9 @@ public sealed class AppSettings
     /// <summary>后台自动刷新间隔（分钟）：0 = 只手动刷新。</summary>
     public int CalendarRefreshMinutes { get; set; } = 15;
 
+    /// <summary>提醒事项自动拉取间隔（分钟）：0 = 不定时拉取（仍会手动/激活时拉取）。</summary>
+    public int ReminderRefreshMinutes { get; set; } = 1;
+
     /// <summary>地点联想用哪个数据源：0 = Nominatim（默认），1 = Photon，2 = 高德。</summary>
     public int PlaceSearchProvider { get; set; }
 

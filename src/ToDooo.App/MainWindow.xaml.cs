@@ -1278,6 +1278,7 @@ public sealed partial class MainWindow : Window
         BuildSmartViewChips();
         UpdateListActions();
         ScheduleCalendarRefresh();
+        ScheduleReminderAutoSync();
         _calendarHostWindow?.Calendar.Refresh();
         RefreshStickyThemes();
 

@@ -15,7 +15,7 @@ public sealed partial class MainWindow
             FindTaggedChild<TextBlock>(host, "TaskTitleText") is { } title)
         {
             e.Handled = true;
-            InlineTitleEditor.Start(title, value => ViewModel.Rename(item, value));
+            StartInlineTitleEdit(title, value => ViewModel.Rename(item, value));
         }
     }
 
@@ -27,7 +27,13 @@ public sealed partial class MainWindow
             FindOwnerTodo(title) is { } owner)
         {
             e.Handled = true;
-            InlineTitleEditor.Start(title, value => ViewModel.RenameSubtask(owner, subtask, value));
+            StartInlineTitleEdit(title, value => ViewModel.RenameSubtask(owner, subtask, value));
         }
+    }
+
+    private void StartInlineTitleEdit(TextBlock title, Action<string> save)
+    {
+        InlineTitleEditor.Start(title, save);
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
     }
 }

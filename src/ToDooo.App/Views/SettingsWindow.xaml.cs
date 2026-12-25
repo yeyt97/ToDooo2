@@ -135,6 +135,9 @@ public sealed partial class SettingsWindow : Window
         DefaultTabBox.SelectedIndex = Math.Clamp(settings.Current.DefaultTab, 0, 3);
         AutoFoldSubtasksToggle.IsOn = settings.Current.AutoFoldCompletedSubtasks;
         PromptCompleteParentToggle.IsOn = settings.Current.PromptToCompleteParentTask;
+        ReminderRefreshBox.SelectedIndex = Math.Max(
+            0,
+            Array.IndexOf(ReminderAutoSyncPolicy.IntervalOptions, ReminderAutoSyncPolicy.NormalizeMinutes(settings.Current.ReminderRefreshMinutes)));
         HotkeyBox.SelectedIndex = Math.Clamp(settings.Current.GlobalHotkeyMode, 0, 3);
         QuickAddHotkeyBox.SelectedIndex = Math.Clamp(settings.Current.QuickAddHotkeyMode, 0, 3);
         DeleteModeBox.SelectedIndex = settings.Current.ConfirmBeforeDelete ? 1 : 0;
@@ -2130,6 +2133,19 @@ public sealed partial class SettingsWindow : Window
 
         var index = Math.Clamp(LeadBox.SelectedIndex, 0, LeadOptions.Length - 1);
         _settings.Current.ReminderLeadMinutes = LeadOptions[index];
+        _settings.Save();
+        _settingsChanged();
+    }
+
+    private void ReminderRefreshBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        var index = Math.Clamp(ReminderRefreshBox.SelectedIndex, 0, ReminderAutoSyncPolicy.IntervalOptions.Length - 1);
+        _settings.Current.ReminderRefreshMinutes = ReminderAutoSyncPolicy.IntervalOptions[index];
         _settings.Save();
         _settingsChanged();
     }

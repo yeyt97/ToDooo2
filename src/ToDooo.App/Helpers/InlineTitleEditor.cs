@@ -10,6 +10,7 @@ internal static class InlineTitleEditor
 {
     private static Action? _commitActive;
     internal static TextBlock? ActiveTitle { get; private set; }
+    internal static event Action? EditingEnded;
 
     internal static void CommitActive() => _commitActive?.Invoke();
 
@@ -47,6 +48,7 @@ internal static class InlineTitleEditor
             {
                 _commitActive = null;
                 ActiveTitle = null;
+                EditingEnded?.Invoke();
             }
 
             if (root is not null && outsidePressHandler is not null)

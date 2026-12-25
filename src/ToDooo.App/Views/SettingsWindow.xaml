@@ -798,6 +798,30 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource LabelText}" Text="自动同步" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="切回本窗口时也会补拉一次（30 秒内不重复）。" />
+                                </StackPanel>
+                                <ComboBox
+                                    x:Name="ReminderRefreshBox"
+                                    Grid.Column="1"
+                                    Width="150"
+                                    VerticalAlignment="Center"
+                                    SelectionChanged="ReminderRefreshBox_SelectionChanged">
+                                    <ComboBoxItem Content="仅手动同步" />
+                                    <ComboBoxItem Content="每 1 分钟" />
+                                    <ComboBoxItem Content="每 5 分钟" />
+                                    <ComboBoxItem Content="每 15 分钟" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingCard}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource LabelText}" Text="自动折叠已完成子任务" />
                                 <ToggleSwitch
                                     x:Name="AutoFoldSubtasksToggle"

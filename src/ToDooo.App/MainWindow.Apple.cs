@@ -21,8 +21,13 @@ public sealed partial class MainWindow
     private bool _icloudSyncFailed;
     private string _icloudSyncFailureMessage = string.Empty;
     private bool _appleReloadDeferred;
+    private bool _appleAutoSyncTickRunning;
+    private DateTimeOffset? _lastAppleAutoSyncAttemptUtc;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _appleAutoSyncTimer;
     private bool _logoHovered;
     private AppleTodoRepository AppleRepository => (AppleTodoRepository)_repository;
+
+    private const int AppleAutoSyncStartupDelaySeconds = 25;
 
     private void ConfigureAppleList()
     {
@@ -40,6 +45,101 @@ public sealed partial class MainWindow
             var payload = data.Clone();
             _dispatcher.TryEnqueue(() => HandleAppleSyncEvent(name, payload));
         };
+
+        Activated += MainWindow_AppleAutoSyncActivated;
+        Helpers.InlineTitleEditor.EditingEnded += OnInlineTitleEditingEnded;
+        ScheduleReminderAutoSync(immediate: true);
+    }
+
+    private void OnInlineTitleEditingEnded()
+    {
+        _dispatcher.TryEnqueue(FlushDeferredAppleReload);
+    }
+
+    /// <summary>
+    /// 按设置间隔后台自动拉取 iCloud 提醒事项；0 表示不定时拉取（切回窗口时仍会按需补拉）。
+    /// </summary>
+    private void ScheduleReminderAutoSync(bool immediate = false)
+    {
+        _appleAutoSyncTimer ??= _dispatcher.CreateTimer();
+        _appleAutoSyncTimer.Stop();
+
+        var minutes = ReminderAutoSyncPolicy.NormalizeMinutes(_settings.Current.ReminderRefreshMinutes);
+        if (minutes <= 0)
+        {
+            return;
+        }
+
+        _appleAutoSyncTimer.Interval = immediate
+            ? TimeSpan.FromSeconds(AppleAutoSyncStartupDelaySeconds)
+            : TimeSpan.FromMinutes(minutes);
+        _appleAutoSyncTimer.IsRepeating = false;
+        _appleAutoSyncTimer.Tick -= ReminderAutoSyncTimer_Tick;
+        _appleAutoSyncTimer.Tick += ReminderAutoSyncTimer_Tick;
+        _appleAutoSyncTimer.Start();
+    }
+
+    private async void ReminderAutoSyncTimer_Tick(
+        Microsoft.UI.Dispatching.DispatcherQueueTimer sender,
+        object args)
+    {
+        await RunAutomaticAppleSyncAsync();
+        ScheduleReminderAutoSync();
+    }
+
+    private void MainWindow_AppleAutoSyncActivated(object sender, WindowActivatedEventArgs e)
+    {
+        if (e.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            return;
+        }
+
+        if (!ReminderAutoSyncPolicy.ShouldSyncOnActivation(
+                DateTimeOffset.UtcNow,
+                _lastAppleAutoSyncAttemptUtc,
+                ReminderAutoSyncPolicy.ActivationThrottle))
+        {
+            return;
+        }
+
+        _ = RunAutomaticAppleSyncAsync();
+    }
+
+    private async Task RunAutomaticAppleSyncAsync()
+    {
+        if (AppleRepository.Service.IsLocalDemo || _appleAutoSyncTickRunning)
+        {
+            return;
+        }
+
+        _appleAutoSyncTickRunning = true;
+        _lastAppleAutoSyncAttemptUtc = DateTimeOffset.UtcNow;
+        try
+        {
+            var auth = await AppleRepository.Service.GetAuthStateAsync();
+            if (!ReminderAutoSyncPolicy.CanAutoSync(
+                    AppleRepository.Service.IsLocalDemo,
+                    auth.Authenticated,
+                    auth.Restoring,
+                    auth.SignedOut))
+            {
+                // 未登录、会话恢复中或需要重新验证时不强行触发；恢复后由下次定时或激活补拉。
+                return;
+            }
+
+            await AppleRepository.Service.CallAsync("sync", new JsonObject
+            {
+                ["automatic"] = true,
+            });
+        }
+        catch (Exception exception)
+        {
+            App.LogMessage($"reminder auto sync skipped: {exception.Message}");
+        }
+        finally
+        {
+            _appleAutoSyncTickRunning = false;
+        }
     }
 
     private void HandleAppleSyncEvent(string name, JsonElement data)
@@ -77,8 +177,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null || _subtaskEditor is not null)
+        if (HasTransientListEditing)
         {
+            _appleReloadDeferred = true;
             return;
         }
 
@@ -95,12 +196,23 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (HasTransientListEditing)
+        {
+            return;
+        }
+
         _appleReloadDeferred = false;
         if (AppleRepository.HasChanges())
         {
             ReloadAppleList();
         }
     }
+
+    private bool HasTransientListEditing =>
+        Helpers.InlineTitleEditor.ActiveTitle is not null ||
+        _subtaskAddBox is not null ||
+        _subtaskEditor is not null ||
+        _contextMenuOpen;
 
     private void UpdateCloudSyncStatus()
     {
@@ -258,7 +370,11 @@ public sealed partial class MainWindow
             : Visibility.Collapsed;
     }
 
-    private void BackgroundMenu_Closed(object sender, object e) => _contextMenuOpen = false;
+    private void BackgroundMenu_Closed(object sender, object e)
+    {
+        _contextMenuOpen = false;
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
+    }
 
     private void BackgroundCompleted_Click(object sender, RoutedEventArgs e)
     {

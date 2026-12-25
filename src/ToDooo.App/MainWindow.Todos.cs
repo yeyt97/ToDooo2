@@ -901,6 +901,7 @@ public sealed partial class MainWindow : Window
         {
             _dialogOpen = false;
             _subtaskEditor = null;
+            FlushDeferredAppleReload();
         }
     }
 
@@ -1035,9 +1036,17 @@ public sealed partial class MainWindow : Window
 
     private TodoItem? _menuItem;
 
-    private void RowFlyout_Closed(object sender, object e) => _contextMenuOpen = false;
+    private void RowFlyout_Closed(object sender, object e)
+    {
+        _contextMenuOpen = false;
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
+    }
 
-    private void SubtaskFlyout_Closed(object sender, object e) => _contextMenuOpen = false;
+    private void SubtaskFlyout_Closed(object sender, object e)
+    {
+        _contextMenuOpen = false;
+        DispatcherQueue.TryEnqueue(FlushDeferredAppleReload);
+    }
 
     private void RowFlyout_Opening(object sender, object e)
     {
@@ -1223,6 +1232,7 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             box.Text = string.Empty;
             _subtaskAddBox = null;
+            FlushDeferredAppleReload();
             if (box.DataContext is TodoItem item)
             {
                 CloseSubtaskAdd(item);
@@ -1290,6 +1300,7 @@ public sealed partial class MainWindow : Window
         // 模板已经回收/收起时别再往旧条目上加。
         if (!box.IsLoaded || box.DataContext is not TodoItem item)
         {
+            FlushDeferredAppleReload();
             return;
         }
 
@@ -1310,6 +1321,7 @@ public sealed partial class MainWindow : Window
         else
         {
             CloseSubtaskAdd(item);
+            FlushDeferredAppleReload();
         }
     }
 

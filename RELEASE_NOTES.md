@@ -1,13 +1,10 @@
 ### 新增
-- CLI 的 `--tag` 改为直接读写 iCloud 提醒事项标签：支持添加尚不存在的新标签（自动创建），支持重复传入或用逗号分隔多个标签。
-- `td todo update` 新增 `--add-tag` 和 `--remove-tag`，可单独追加或移除指定标签；`--tag ""` 可清空全部标签。
-- 子任务 `td todo subtask add` 和 `td todo subtask update` 支持 `--tag` 设置标签。
+- iCloud 提醒事项支持后台定时自动拉取：默认每 1 分钟增量同步一次，可在「设置 › 提醒事项 › 自动同步」调整为每 5 分钟、每 15 分钟或仅手动同步。
+- 主窗口从后台切回前台时自动补拉一次 iCloud 提醒事项，带 30 秒节流，避免频繁切换窗口重复请求。
 
-### 改进
-- `td todo list --tag` 改为按 iCloud 文本标签筛选（多个标签需同时满足）；JSON 输出新增 `tags` 字段，`td` 文本列表与详情同步显示标签。
-- 旧版本地颜色标签改用 `--color-tag`（0–7 下标或设置中的名字），不再占用 `--tag`。
-- 更新 Skill 说明，补充文本标签的添加、筛选和修改用法。
+### 修复
+- 修复在添加任务输入框、编辑弹窗、就地重命名标题、子任务编辑或右键菜单操作期间同步完成时，远端变更不刷新也不记录延后标记，关闭后界面仍不更新的问题；操作结束后会自动补刷。
 
 ### 发布资产
-- x64：`ToDooo-2.5.0-win-x64.zip`、`ToDooo-2.5.0-setup.exe`
-- ARM64：`ToDooo-2.5.0-win-arm64.zip`、`ToDooo-2.5.0-arm64-setup.exe`
+- x64：`ToDooo-2.6.0-win-x64.zip`、`ToDooo-2.6.0-setup.exe`
+- ARM64：`ToDooo-2.6.0-win-arm64.zip`、`ToDooo-2.6.0-arm64-setup.exe`
