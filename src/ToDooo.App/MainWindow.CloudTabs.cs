@@ -1,10 +1,8 @@
-using System.Numerics;
 using System.Text.Json.Nodes;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
+using ToDooo.Helpers;
 using ToDooo.Models;
 using ToDooo.Services.ICloud;
 using Windows.ApplicationModel.DataTransfer;
@@ -20,8 +18,6 @@ public sealed partial class MainWindow
     private bool _pendingTabReorderAfter;
     private Border? _tabDropIndicator;
     private string _cloudTabsHiddenSignature = string.Empty;
-    private int _tabTransitionVersion;
-    private bool _tabTransitionRunning;
 
     private void RefreshCloudTabs()
     {
@@ -67,21 +63,18 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ApplyTodoListLayout()
+    private void CloudTabList_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
     {
-        if (ViewModel.TabbedListMode)
+        var properties = args.GetCurrentPoint(CloudTabList).Properties;
+        if (properties.IsHorizontalMouseWheel || properties.MouseWheelDelta == 0 ||
+            FindVisualChild<ScrollViewer>(CloudTabList) is not { ScrollableWidth: > 0 } scroll)
         {
             return;
         }
 
-        CommitListAddDraft();
-        CommitTabAddDraft();
-        if (AddBar.Visibility == Visibility.Visible)
-        {
-            CommitAddDraft();
-            CloseAddBar();
-        }
-        ViewModel.SetTabbedListMode(true);
+        var offset = Math.Clamp(scroll.HorizontalOffset - properties.MouseWheelDelta * 0.75, 0, scroll.ScrollableWidth);
+        scroll.ChangeView(offset, null, null, disableAnimation: true);
+        args.Handled = true;
     }
 
     private void CloudTabList_ItemClick(object sender, ItemClickEventArgs e)
@@ -99,102 +92,14 @@ public sealed partial class MainWindow
 
     private void SelectCloudTabWithTransition(CloudListTab tab)
     {
-        var oldId = ViewModel.SelectedCloudListId;
-        var oldIndex = ViewModel.CloudTabs.ToList().FindIndex(item => item.Id == oldId);
-        var newIndex = ViewModel.CloudTabs.ToList().FindIndex(item => item.Id == tab.Id);
-        var direction = newIndex >= oldIndex ? 1 : -1;
-
-        FinishTabComposerBeforeTabChange();
-
-        _tabTransitionVersion++;
-        var version = _tabTransitionVersion;
-
-        // 标签高亮立刻跟上点击，内容再交给合成线程做过渡，点击不会有「没反应」的迟滞感。
-        ViewModel.SelectCloudList(tab.Id, applyFilter: false);
-
-        var host = TodoContentHost;
-        ElementCompositionPreview.SetIsTranslationEnabled(host, true);
-        var visual = ElementCompositionPreview.GetElementVisual(host);
-        var compositor = visual.Compositor;
-
-        // 连续快速切换时先停掉上一段动画并归位，再从可见状态重新开始。
-        visual.StopAnimation("Opacity");
-        visual.StopAnimation("Translation");
-        visual.Opacity = 1f;
-        visual.Properties.InsertVector3("Translation", Vector3.Zero);
-
-        var outEase = compositor.CreateCubicBezierEasingFunction(
-            new Vector2(0.32f, 0f),
-            new Vector2(0.67f, 0f));
-
-        var outSlide = compositor.CreateVector3KeyFrameAnimation();
-        outSlide.Duration = TimeSpan.FromMilliseconds(90);
-        outSlide.InsertKeyFrame(0f, Vector3.Zero);
-        outSlide.InsertKeyFrame(1f, new Vector3(-10f * direction, 0f, 0f), outEase);
-
-        var outFade = compositor.CreateScalarKeyFrameAnimation();
-        outFade.Duration = TimeSpan.FromMilliseconds(80);
-        outFade.InsertKeyFrame(0f, 1f);
-        outFade.InsertKeyFrame(1f, 0f, outEase);
-
-        _tabTransitionRunning = true;
-
-        var outBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        outBatch.Completed += (_, _) => _dispatcher.TryEnqueue(() =>
-        {
-            if (version != _tabTransitionVersion)
-            {
-                return;
-            }
-
-            // 先换数据，再把入场动画交给合成线程。这里不再同步 UpdateLayout：
-            // 容器创建和布局那点时间动画照常在走，就不会「先卡一下再淡入」。
-            ViewModel.RefreshVisibleItems();
-            UpdateSmartViewVisuals();
-
-            visual.StopAnimation("Opacity");
-            visual.StopAnimation("Translation");
-            visual.Opacity = 0f;
-            visual.Properties.InsertVector3("Translation", new Vector3(16f * direction, 0f, 0f));
-
-            var inEase = compositor.CreateCubicBezierEasingFunction(
-                new Vector2(0.16f, 1f),
-                new Vector2(0.3f, 1f));
-
-            var inSlide = compositor.CreateVector3KeyFrameAnimation();
-            inSlide.Duration = TimeSpan.FromMilliseconds(240);
-            inSlide.InsertKeyFrame(0f, new Vector3(16f * direction, 0f, 0f));
-            inSlide.InsertKeyFrame(1f, Vector3.Zero, inEase);
-
-            var inFade = compositor.CreateScalarKeyFrameAnimation();
-            inFade.Duration = TimeSpan.FromMilliseconds(200);
-            inFade.InsertKeyFrame(0f, 0f);
-            inFade.InsertKeyFrame(1f, 1f, inEase);
-
-            var inBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            inBatch.Completed += (_, _) => _dispatcher.TryEnqueue(() =>
-            {
-                if (version != _tabTransitionVersion)
-                {
-                    return;
-                }
-
-                visual.StopAnimation("Opacity");
-                visual.StopAnimation("Translation");
-                visual.Opacity = 1f;
-                visual.Properties.InsertVector3("Translation", Vector3.Zero);
-                _tabTransitionRunning = false;
-                FlushDeferredAppleReload();
-            });
-
-            visual.StartAnimation("Opacity", inFade);
-            visual.StartAnimation("Translation", inSlide);
-            inBatch.End();
-        });
-
-        visual.StartAnimation("Opacity", outFade);
-        visual.StartAnimation("Translation", outSlide);
-        outBatch.End();
+        var current = ViewModel.CloudTabs.FirstOrDefault(candidate => candidate.IsSelected);
+        var direction = current is null || ViewModel.CloudTabs.IndexOf(tab) > ViewModel.CloudTabs.IndexOf(current) ? 1 : -1;
+        CommitTabAddDraft();
+        ClearMultiSelection();
+        ViewModel.SelectCloudList(tab.Id);
+        UpdateListActions();
+        CloudTabList.ScrollIntoView(tab);
+        Motion.Enter(TodoContentHost, horizontal: 8 * direction);
     }
 
     private void CloudTabItem_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -337,23 +242,6 @@ public sealed partial class MainWindow
             indicator.Visibility = Visibility.Collapsed;
             _tabDropIndicator = null;
         }
-    }
-
-    private void CloudTabAddButton_Click(object sender, RoutedEventArgs e)
-    {
-        StartTabComposer();
-    }
-
-    private void CloudTabAdd_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string listId } || listId.Length == 0)
-        {
-            return;
-        }
-
-        FinishTabComposerBeforeTabChange();
-        ViewModel.SelectCloudList(listId);
-        StartTabComposer();
     }
 
     private void CloudTabItem_DragOver(object sender, DragEventArgs e)

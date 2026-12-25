@@ -53,12 +53,10 @@ public sealed partial class MainViewModel : ObservableObject
     private int doneCount;
 
     /// <summary>当前选中的智能视图；-1 = 不按智能视图筛。</summary>
-    [ObservableProperty]
-    private int selectedSmartView = -1;
+    public int SelectedSmartView { get; private set => SetProperty(ref field, value); } = -1;
 
     /// <summary>「已完成」视图的完成时间范围；只在 Filter = Done 时生效。</summary>
-    [ObservableProperty]
-    private int selectedDoneRange;
+    public int SelectedDoneRange { get; private set => SetProperty(ref field, value); }
 
     /// <summary>智能视图只在未完成类视图里有意义，「已完成」里一律不应用。</summary>
     public bool IsDoneView => Filter == TodoFilter.Done;
@@ -224,7 +222,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public void SelectCloudList(string listId, bool applyFilter = true)
+    public void SelectCloudList(string listId)
     {
         if (listId.Length == 0 || _selectedCloudListId == listId || !CloudTabs.Any(tab => tab.Id == listId))
         {
@@ -239,13 +237,8 @@ public sealed partial class MainViewModel : ObservableObject
             tab.IsSelected = tab.Id == listId;
         }
 
-        if (applyFilter)
-        {
-            ApplyFilter();
-        }
+        ApplyFilter();
     }
-
-    public void RefreshVisibleItems() => ApplyFilter();
 
     public bool MoveCloudTab(string draggedId, string targetId, bool after)
     {
@@ -348,46 +341,53 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsEmpty => Items.Count == 0;
 
-    /// <summary>列表为空时的原因：区分「真的没有」「搜不到」「筛不出来」，三者的出路不一样。</summary>
     public enum EmptyReason
     {
         NoTodos,
         Search,
         Filter,
+        NoLists,
     }
 
-    public EmptyReason EmptyState => _searchQuery.Length > 0
-        ? EmptyReason.Search
-        : SelectedTag != -1 || Filter != TodoFilter.All || SelectedSmartView != -1 || SelectedDoneRange != 0
-            ? EmptyReason.Filter
-            : EmptyReason.NoTodos;
+    public EmptyReason EmptyState
+    {
+        get
+        {
+            if (TabbedListMode && CloudTabs.Count == 0) return EmptyReason.NoLists;
+            if (_searchQuery.Length > 0) return EmptyReason.Search;
+            if (SelectedTag != -1 || Filter != TodoFilter.All || SelectedSmartView != -1 || SelectedDoneRange != 0)
+            {
+                return EmptyReason.Filter;
+            }
+
+            return EmptyReason.NoTodos;
+        }
+    }
 
     public string EmptyTitle => EmptyState switch
     {
+        EmptyReason.NoLists => "暂无可用列表",
         EmptyReason.Search => "没有找到匹配的待办",
-        EmptyReason.Filter => "这个筛选下没有待办",
-        _ => "还没有待办",
-    };
-
-    public string EmptyDescription => EmptyState switch
-    {
-        EmptyReason.Search => "换个关键词，或者清空搜索看全部。",
-        EmptyReason.Filter => "换个筛选条件，或者直接新建一条。",
-        _ => "点上面的 + 新建待办，标题里可以直接写时间。",
+        EmptyReason.Filter => "没有符合条件的待办",
+        _ => "暂无待办",
     };
 
     public string EmptyActionText => EmptyState switch
     {
+        EmptyReason.NoLists => "管理提醒列表",
         EmptyReason.Search => "清空搜索",
-        EmptyReason.Filter => "查看全部",
+        EmptyReason.Filter => "清除筛选",
         _ => "新建待办",
     };
 
-    /// <summary>搜索无结果时不显示右下角的新建按钮，避免和「清空搜索」抢注意力。</summary>
-    public bool ShowFloatingAdd => !(IsEmpty && EmptyState == EmptyReason.Search);
+    public bool ShowFloatingAdd => EmptyState != EmptyReason.NoLists && !(IsEmpty && EmptyState == EmptyReason.Search);
 
-    /// <summary>搜索无结果时空状态不再给操作按钮，避免出现「新建待办」。</summary>
-    public bool ShowEmptyAction => EmptyState != EmptyReason.Search;
+    public bool ShowEmptyAction => EmptyState switch
+    {
+        EmptyReason.Search => false,
+        EmptyReason.NoTodos => !TabbedListMode,
+        _ => true,
+    };
 
     /// <summary>清掉所有筛选条件，回到「全部」。</summary>
     public void ClearFilters()
@@ -398,9 +398,9 @@ public sealed partial class MainViewModel : ObservableObject
         Filter = TodoFilter.All;
         ApplyFilter();
     }
-    public bool HasCompleted => DoneCount > 0;
+    public bool HasCompleted => Items.Any(item => item.IsDone);
 
-    public bool HasOverdue => _all.Any(item =>
+    public bool HasOverdue => Items.Any(item =>
         !item.IsDone &&
         (item.IsOverdue || item.Subtasks.Any(subtask => subtask.IsOverdue)));
 
@@ -482,15 +482,11 @@ public sealed partial class MainViewModel : ObservableObject
         AddItem(new TodoItem { Title = title });
     }
 
-    /// <summary>详细新建：标题之外还可带截止时间、重复、重要与标签。</summary>
-    partial void OnSelectedSmartViewChanged(int value) => ApplyFilter();
-
-    partial void OnSelectedDoneRangeChanged(int value) => ApplyFilter();
-
     public void ToggleSmartView(SmartView view)
     {
         // 再点一次同一视图即取消。
         SelectedSmartView = SelectedSmartView == (int)view ? -1 : (int)view;
+        ApplyFilter();
     }
 
     public void ClearSmartView()
@@ -498,6 +494,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (SelectedSmartView >= 0)
         {
             SelectedSmartView = -1;
+            ApplyFilter();
         }
     }
 
@@ -538,10 +535,6 @@ public sealed partial class MainViewModel : ObservableObject
         CommitQueuedItem(item, revealInList);
     }
 
-    /// <summary>
-    /// 先把新待办写入仓库并排队同步，但暂不放进可见列表；
-    /// 云端同步完成后由界面调用 <see cref="CommitQueuedItem"/> 再显示。
-    /// </summary>
     public bool QueueAddItem(TodoItem item)
     {
         item.Title = item.Title.Trim();
@@ -572,23 +565,11 @@ public sealed partial class MainViewModel : ObservableObject
             item = existing;
         }
 
-        if (revealInList)
+        if (revealInList && (Filter != TodoFilter.All || SelectedTag != -1 || SelectedSmartView != -1 || SelectedDoneRange != 0))
         {
-            // 新建会把视图切回「全部」，只有原本就不在「全部」视图时才需要重建。
-            var viewChanged = Filter != TodoFilter.All || SelectedTag != -1 || SelectedSmartView != -1;
-            Filter = TodoFilter.All;
-            SelectedTag = -1;
-            if (SelectedSmartView != -1)
-            {
-                SelectedSmartView = -1;
-            }
-
-            if (viewChanged)
-            {
-                ApplyFilter();
-                NotifyDataChanged();
-                return;
-            }
+            ClearFilters();
+            NotifyDataChanged();
+            return;
         }
 
         // 已经显示全部：把新条目按排序位置插进去就好。
@@ -718,18 +699,22 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>清空已完成并返回被删的条目，供界面做「撤销」。</summary>
-    public List<TodoItem> ClearCompleted()
+    public List<TodoItem> ClearCompleted(IReadOnlySet<long>? confirmedIds = null)
     {
-        var removed = _all.Where(item => item.IsDone).ToList();
+        var removed = Items.Where(item => item.IsDone && (confirmedIds is null || confirmedIds.Contains(item.Id))).ToList();
         if (removed.Count == 0)
         {
             return removed;
         }
 
-        CancelAllDelayedRemovals();
-        _repository.ClearCompleted();
-        _all.RemoveAll(item => item.IsDone);
-        ApplyFilter();
+        var ids = removed.Select(item => item.Id).ToHashSet();
+        _repository.DeleteCompleted(ids);
+        foreach (var item in removed)
+        {
+            CancelDelayedRemoval(item);
+        }
+        _all.RemoveAll(item => ids.Contains(item.Id));
+        ApplyFilter(incremental: true);
         NotifyDataChanged();
         return removed;
     }
@@ -740,6 +725,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var item in items)
         {
             item.Id = 0;
+            item.IsSelected = false;
             _repository.Add(item);
             _all.Add(item);
         }
@@ -983,7 +969,6 @@ public sealed partial class MainViewModel : ObservableObject
     public int RescheduleOverdueToToday(DateTime? nowOverride = null) =>
         RescheduleOverdueToToday(out _, nowOverride);
 
-    /// <summary>把所有已逾期的待办与子任务顺延到今天（保留未到时刻，否则顺延到当前时间 1 小时后），并输出快照支持撤销。</summary>
     public int RescheduleOverdueToToday(out List<OverdueSnapshot> snapshot, DateTime? nowOverride = null)
     {
         snapshot = new List<OverdueSnapshot>();
@@ -1007,7 +992,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var count = 0;
-        foreach (var item in _all)
+        foreach (var item in Items)
         {
             if (item.IsDone)
             {
@@ -1225,7 +1210,12 @@ public sealed partial class MainViewModel : ObservableObject
     public void SetDoneRange(DoneRange range)
     {
         // 再点一次当前范围即取消，回到「全部」。
-        SelectedDoneRange = SelectedDoneRange == (int)range ? 0 : (int)range;
+        var next = SelectedDoneRange == (int)range ? 0 : (int)range;
+        if (next != SelectedDoneRange)
+        {
+            SelectedDoneRange = next;
+            ApplyFilter();
+        }
     }
 
     /// <summary>点颜色只选中，不再点掉；取消筛选走末尾的“清除颜色”按钮（传 -1）。</summary>
@@ -1615,26 +1605,23 @@ public sealed partial class MainViewModel : ObservableObject
             _all.Sort(GroupItemsByList ? CompareGroupedItems : CompareItems);
         }
 
-        var now = DateTime.Now;
+        var now = Clock();
         var today = now.Date;
         var visible = new List<TodoItem>(_all.Count);
         foreach (var item in _all)
         {
-            if (Matches(item))
+            var matches = Matches(item);
+            if (item.HasSubtasks)
             {
-                // 搜索或智能视图命中的是子任务时，直接把这行展开，别让人看不到命中位置。
-                if (_searchQuery.Length > 0 && item.HasSubtasks)
-                {
-                    item.SubtasksExpanded = item.Subtasks.Any(subtask =>
-                        subtask.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase));
-                }
-                else if (SelectedSmartView >= 0 && item.HasSubtasks &&
-                    item.Subtasks.Any(subtask => !subtask.IsDone &&
-                        MatchesSmartViewDate(subtask.DueAt, (SmartView)SelectedSmartView, now, today)))
-                {
-                    item.SubtasksExpanded = true;
-                }
-
+                var searching = matches && _searchQuery.Length > 0;
+                var completedMatch = searching && item.Subtasks.Any(subtask => subtask.IsDone && MatchesSearch(subtask));
+                var expand = completedMatch || (searching && item.Subtasks.Any(MatchesSearch)) ||
+                    (matches && SelectedSmartView >= 0 && item.Subtasks.Any(subtask => !subtask.IsDone &&
+                        MatchesSmartViewDate(subtask.DueAt, (SmartView)SelectedSmartView, now, today)));
+                item.RevealSubtaskMatches(expand, completedMatch);
+            }
+            if (matches)
+            {
                 visible.Add(item);
             }
         }
@@ -1787,19 +1774,30 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshCounts()
     {
-        ActiveCount = _all.Count(item => !item.IsDone);
-        ImportantCount = _all.Count(item => item.IsImportant && !item.IsDone);
-        DoneCount = _all.Count(item => item.IsDone);
+        var active = 0;
+        var important = 0;
+        var pendingByList = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var item in _all)
+        {
+            if (!item.IsDone)
+            {
+                active++;
+                if (item.IsImportant) important++;
+                pendingByList[item.CloudListId] = pendingByList.GetValueOrDefault(item.CloudListId) + 1;
+            }
+        }
+        ActiveCount = active;
+        ImportantCount = important;
+        DoneCount = _all.Count - active;
         foreach (var tab in CloudTabs)
         {
-            tab.Count = _all.Count(item => !item.IsDone && item.CloudListId == tab.Id);
+            tab.Count = pendingByList.GetValueOrDefault(tab.Id);
         }
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(ShowFloatingAdd));
         OnPropertyChanged(nameof(ShowEmptyAction));
         OnPropertyChanged(nameof(EmptyActionText));
         OnPropertyChanged(nameof(EmptyTitle));
-        OnPropertyChanged(nameof(EmptyDescription));
         OnPropertyChanged(nameof(HasCompleted));
         OnPropertyChanged(nameof(HasOverdue));
         OnPropertyChanged(nameof(AllCount));
@@ -1821,7 +1819,6 @@ public sealed partial class MainViewModel : ObservableObject
             item.Subtasks.Any(subtask => !subtask.IsDone && MatchesSmartViewDate(subtask.DueAt, view, now, today));
     }
 
-    /// <summary>某个智能视图在当前列表标签下的未完成任务数，用于胶囊后面的数字。</summary>
     public int CountSmartView(SmartView view)
     {
         var now = Clock();
@@ -1854,6 +1851,21 @@ public sealed partial class MainViewModel : ObservableObject
     private static DateTime WeekStart(DateTime day) =>
         day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
 
+    private bool MatchesSearch(SubtaskItem subtask) =>
+        MatchesSearch(subtask.Title, subtask.Note, subtask.AppleTags);
+
+    private bool MatchesSearch(string title, string note, IReadOnlyList<string> tags)
+    {
+        if (title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+            note.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var keyword = _searchQuery.TrimStart('#');
+        return keyword.Length > 0 && tags.Any(tag => tag.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+    }
+
     private bool Matches(TodoItem item) =>
         Matches(item, _recentlyCompleted.Contains(item));
 
@@ -1871,13 +1883,9 @@ public sealed partial class MainViewModel : ObservableObject
             return false;
         }
 
-        if (_hideCompleted && item.IsDone && !allowCompleted) return false;
-        if (_searchQuery.Length > 0 &&
-            !item.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) &&
-            !item.Note.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) &&
-            !item.Subtasks.Any(subtask =>
-                subtask.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
-                subtask.Note.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)))
+        if (_hideCompleted && Filter != TodoFilter.Done && item.IsDone && !allowCompleted) return false;
+        if (_searchQuery.Length > 0 && !MatchesSearch(item.Title, item.Note, item.AppleTags) &&
+            !item.Subtasks.Any(MatchesSearch))
         {
             return false;
         }

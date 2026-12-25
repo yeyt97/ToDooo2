@@ -56,8 +56,8 @@
                             Height="30"
                             VerticalContentAlignment="Center"
                             KeyDown="SearchBox_KeyDown"
-                            LostFocus="SearchBox_LostFocus"
-                            PlaceholderText=""
+                            AutomationProperties.Name="搜索便签"
+                            PlaceholderText="搜索便签"
                             Style="{StaticResource AddTextBoxStyle}"
                             TextChanged="SearchBox_TextChanged" />
                         <Button
@@ -93,8 +93,8 @@
                         AutomationProperties.Name="搜索便签"
                         Click="SearchButton_Click"
                         Style="{StaticResource FlatIconButtonStyle}"
-                        ToolTipService.ToolTip="搜索便签">
-                        <FontIcon Glyph="&#xE721;" FontSize="13" />
+                        ToolTipService.ToolTip="搜索便签 (Ctrl+F)">
+                        <FontIcon x:Name="SearchIcon" Glyph="&#xE721;" FontSize="14" />
                     </Button>
                     <Button
                         x:Name="NewButton"
@@ -118,7 +118,7 @@
                         HorizontalAlignment="Center"
                         FontSize="12.5"
                         Foreground="{ThemeResource TextMutedBrush}"
-                        Text="还没有便签，点右上角 + 新建一张"
+                        Text="暂无便签"
                         Visibility="Collapsed" />
                 </Grid>
             </ScrollViewer>

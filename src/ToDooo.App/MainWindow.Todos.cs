@@ -25,44 +25,6 @@ namespace ToDooo;
 
 public sealed partial class MainWindow : Window
 {
-    private void FocusAddBox() => OpenAddBar();
-
-    private void OpenAddBar()
-    {
-        if (ViewModel.TabbedListMode)
-        {
-            StartTabComposer();
-            return;
-        }
-
-        AddBar.Visibility = Visibility.Visible;
-        // 从 Collapsed 切到 Visible 的同一帧直接 Focus，TextBox 内部文本视图尚未完成布局，
-        // 会导致能打字但光标不闪烁；先强制布局并在下一帧兜底聚焦。
-        AddBar.UpdateLayout();
-        AddTextBox.Focus(FocusState.Programmatic);
-        _dispatcher.TryEnqueue(() =>
-        {
-            if (AddBar.Visibility == Visibility.Visible)
-            {
-                AddTextBox.Focus(FocusState.Programmatic);
-            }
-        });
-    }
-    private void CloseAddBar()
-    {
-        // 收起时 TextBox 会失焦，别把残留文字当草稿提交。
-        _suppressAddCommit = true;
-        try
-        {
-            AddTextBox.Text = string.Empty;
-            AddBar.Visibility = Visibility.Collapsed;
-        }
-        finally
-        {
-            _dispatcher.TryEnqueue(() => _suppressAddCommit = false);
-        }
-    }
-
     private bool _textComposing;
 
     private void AddTextBox_TextCompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) =>
@@ -70,38 +32,6 @@ public sealed partial class MainWindow : Window
 
     private void AddTextBox_TextCompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) =>
         _textComposing = false;
-
-    private void AddTextBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        var hasText = !string.IsNullOrEmpty(AddTextBox.Text);
-        ClearAddButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ClearAddButton_Click(object sender, RoutedEventArgs e)
-    {
-        AddTextBox.Text = string.Empty;
-        FocusAddBox();
-    }
-
-    private void AddTextBox_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter && _textComposing)
-        {
-            // 输入法还在组词，这一下回车是给输入法的；等组词结束后再提交，避免重复添加。
-            return;
-        }
-
-        if (e.Key == VirtualKey.Enter)
-        {
-            CommitAddDraft();
-            e.Handled = true;
-        }
-        else if (e.Key == VirtualKey.Escape)
-        {
-            e.Handled = true;
-            CloseAddBar();
-        }
-    }
 
     // 窗口失活（切到别的程序、点桌面）时 TextBox 不会触发 LostFocus，得靠这里补。
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs e)
@@ -113,6 +43,7 @@ public sealed partial class MainWindow : Window
 
         // 右键菜单是独立窗口：弹出时主窗口先失活、菜单随后才 Opening。
         // 隔一拍再看，菜单确实开着就说明用户只是要粘贴，不是要离开。
+        var version = _composerVersion;
         var timer = _dispatcher.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(180);
         timer.IsRepeating = false;
@@ -124,48 +55,14 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (!_suppressAddCommit &&
-                AddBar.Visibility == Visibility.Visible &&
-                string.IsNullOrWhiteSpace(AddTextBox.Text))
-            {
-                CloseAddBar();
-            }
-            else
-            {
-                CommitAddDraft();
-            }
-
             CommitSubtaskAddDraft();
-            CommitListAddDraft();
-            CommitTabAddDraft();
+            if (version == _composerVersion)
+            {
+                CommitTabAddDraft();
+            }
             Helpers.InlineTitleEditor.CommitActive();
         };
         timer.Start();
-    }
-
-    // 离焦即提交：点列表、点窗口别处、切走窗口，敲了一半的草稿都不会再悄悄丢掉。
-    private void AddTextBox_LostFocus(object sender, RoutedEventArgs e)
-    {
-        // 点「清除」「详细添加」造成的离焦不算提交：
-        // 前者是要丢弃草稿，后者要把草稿带进对话框，先提交就会重复添加两次。
-        // 口径放宽到整个输入条：焦点只是跑到同一条里的按钮上，就还没离开这个「添加动作」。
-        var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
-        if (focused is not null && IsWithin(focused, AddBar))
-        {
-            return;
-        }
-
-        // 右键菜单是延迟挂上来的浮层，失焦先于它发生；隔一小段再判定。
-        ScheduleComposerFocusCheck(
-            () => IsWithinOrSelf(FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject, AddBar),
-            HandleAddBarFocusExit,
-            () =>
-            {
-                if (AddBar.Visibility == Visibility.Visible)
-                {
-                    AddTextBox.Focus(FocusState.Programmatic);
-                }
-            });
     }
 
     /// <summary>
@@ -192,29 +89,6 @@ public sealed partial class MainWindow : Window
             }
         };
         timer.Start();
-    }
-
-    private void HandleAddBarFocusExit()
-    {
-        if (AddBar.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-
-        var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
-        if (focused is not null && (IsWithin(focused, AddBar) || ReferenceEquals(focused, AddTextBox)))
-        {
-            return;
-        }
-
-        // 空内容离焦：直接收起，不占位置。
-        if (string.IsNullOrWhiteSpace(AddTextBox.Text))
-        {
-            CloseAddBar();
-            return;
-        }
-
-        CommitAddDraft();
     }
 
     /// <summary>
@@ -256,55 +130,12 @@ public sealed partial class MainWindow : Window
     private static bool IsWithinOrSelf(DependencyObject? node, DependencyObject ancestor) =>
         node is not null && (ReferenceEquals(node, ancestor) || IsWithin(node, ancestor));
 
-    // 回车和离焦共用的一套提交逻辑；返回是否真的加了一条。
-    private bool CommitAddDraft()
-    {
-        // 编辑器弹窗打开期间不提交：草稿归弹窗管，主窗口这时的「失焦」只是被弹窗抢了前台。
-        if (_suppressAddCommit)
-        {
-            return false;
-        }
-
-        var title = AddTextBox.Text;
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            return false;
-        }
-
-        var parsed = ToDooo.Helpers.NaturalDateParser.ParseRich(title, DateTime.Now);
-        var listId = ViewModel.TabbedListMode ? ViewModel.SelectedCloudListId : string.Empty;
-        if (parsed.DueAt is not null || parsed.Recurrence != TodoRecurrence.None || parsed.IsImportant)
-        {
-            ViewModel.AddItem(new TodoItem
-            {
-                Title = parsed.Title,
-                DueAt = parsed.DueAt,
-                Recurrence = parsed.Recurrence,
-                IsImportant = parsed.IsImportant,
-                CloudListId = listId,
-            });
-        }
-        else if (listId.Length > 0)
-        {
-            ViewModel.AddItem(new TodoItem { Title = title, CloudListId = listId });
-        }
-        else
-        {
-            ViewModel.Add(title);
-        }
-
-        AddTextBox.Text = string.Empty;
-        UpdateFilterVisuals();
-        CloseAddBar();
-        ScrollTodoListToEnd();
-        return true;
-    }
-
     private void ScrollTodoListToEnd()
     {
+        var listId = ViewModel.SelectedCloudListId;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!TodoList.IsLoaded)
+            if (!TodoList.IsLoaded || ViewModel.SelectedCloudListId != listId)
             {
                 return;
             }
@@ -312,7 +143,7 @@ public sealed partial class MainWindow : Window
             TodoList.UpdateLayout();
             if (FindVisualChild<ScrollViewer>(TodoList) is { } scrollViewer)
             {
-                scrollViewer.ChangeView(null, scrollViewer.ScrollableHeight, null, disableAnimation: false);
+                scrollViewer.ChangeView(null, scrollViewer.ScrollableHeight, null, disableAnimation: !Helpers.Motion.Enabled);
             }
         });
     }
@@ -348,71 +179,6 @@ public sealed partial class MainWindow : Window
         }
 
         return false;
-    }
-
-    private void AddDetailButton_Click(object sender, RoutedEventArgs e) => _ = AddDetailedAsync();
-
-    private async Task AddDetailedAsync()
-    {
-        // 把输入框里已经敲好的草稿带进详细新建，取消时原样保留。
-        // 草稿里的日期/时间也一并识别好，弹窗里直接预填，用户可以再改。
-        var draft = AddTextBox.Text;
-        var parsed = ToDooo.Helpers.NaturalDateParser.ParseRich(draft, DateTime.Now);
-        var dialog = new TodoEditorDialog(
-            _settings,
-            parsed.Title,
-            parsed.DueAt,
-            parsed.Recurrence,
-            parsed.IsImportant,
-            ViewModel.KnownAppleTags);
-
-        if (await ShowEditorAsync(dialog))
-        {
-            var item = new TodoItem
-            {
-                Title = dialog.TodoTitle,
-                Note = dialog.TodoNote,
-                DueAt = dialog.DueAt,
-                Recurrence = dialog.Recurrence,
-                IsImportant = dialog.IsImportant,
-                TagIndex = dialog.TagIndex,
-                CloudListId = ViewModel.TabbedListMode ? ViewModel.SelectedCloudListId : string.Empty,
-            };
-            item.SetAppleTags(dialog.Tags);
-
-            foreach (var subtaskDraft in dialog.Subtasks)
-            {
-                var title = subtaskDraft.Title.Trim();
-                if (title.Length == 0)
-                {
-                    continue;
-                }
-
-                item.Subtasks.Add(new SubtaskItem
-                {
-                    Title = title,
-                    Note = (subtaskDraft.Note ?? string.Empty).Trim(),
-                    IsDone = subtaskDraft.Done,
-                    DueAt = subtaskDraft.DueAt,
-                    SortOrder = item.Subtasks.Count,
-                });
-                item.Subtasks[^1].SetAppleTags(subtaskDraft.AppleTags);
-            }
-
-            ViewModel.AddItem(item);
-            AddTextBox.Text = string.Empty;
-            UpdateFilterVisuals();
-            CloseAddBar();
-            ScrollTodoListToEnd();
-        }
-        else if (string.IsNullOrWhiteSpace(AddTextBox.Text))
-        {
-            CloseAddBar();
-        }
-        else
-        {
-            FocusAddBox();
-        }
     }
 
     private async Task AddTaskAtAsync(DateTime date, AppWindow? owner = null)
@@ -479,9 +245,6 @@ public sealed partial class MainWindow : Window
 
         _editor = dialog;
 
-        // 弹窗是独立窗口，打开时主窗口会失活；关掉这段自动提交，
-        // 否则「离焦即保存」会先把草稿存成一条，再被弹窗存第二条。
-        _suppressAddCommit = true;
         try
         {
             dialog.ShowOver(owner ?? _appWindow);
@@ -491,17 +254,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _suppressAddCommit = false;
             _editor = null;
-        }
-    }
-
-    // DataTemplate 刚生成时 x:Bind 可能还没求值，IsChecked 会短暂停在 null（三态）。
-    private void DoneCheckBox_Loaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox { DataContext: TodoItem item } box)
-        {
-            box.IsChecked = item.IsDone;
         }
     }
 
@@ -516,35 +269,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private bool _cardPressedWhileRenaming;
-
-    // 主任务和子任务行的留白都可点击；文字和控件保留各自的行为。
-    private void TodoCard_Tapped(object sender, TappedRoutedEventArgs e)
-    {
-        var pressedWhileRenaming = _cardPressedWhileRenaming;
-        _cardPressedWhileRenaming = false;
-        if (pressedWhileRenaming ||
-            sender is not Border { DataContext: TodoItem { HasSubtasks: true } item } card ||
-            HasMultiSelection)
-        {
-            return;
-        }
-
-        for (var source = e.OriginalSource as DependencyObject;
-             source is not null && !ReferenceEquals(source, card);
-             source = VisualTreeHelper.GetParent(source))
-        {
-            if (source is ButtonBase or TextBox or TextBlock or FontIcon ||
-                source is FrameworkElement { Tag: "RowTagBar" })
-            {
-                return;
-            }
-        }
-
-        e.Handled = true;
-        ToggleSubtaskExpansion(item);
-    }
-
     private void ToggleSubtaskExpansion(TodoItem item)
     {
         if (item.SubtasksExpanded)
@@ -553,6 +277,11 @@ public sealed partial class MainWindow : Window
         }
 
         item.SubtasksExpanded = !item.SubtasksExpanded;
+        if (item.SubtasksExpanded && TodoList.ContainerFromItem(item) is DependencyObject container &&
+            FindTaggedChild<StackPanel>(container, "SubtaskArea") is { } area)
+        {
+            Helpers.Motion.Enter(area, vertical: -4);
+        }
         CloseSubtaskComposerIfCollapsed(item);
         ViewModel.NotifySubtaskExpansionChanged();
         SaveExpandedSubtasks();
@@ -588,7 +317,7 @@ public sealed partial class MainWindow : Window
     private void SaveExpandedSubtasks()
     {
         _settings.Current.ExpandedSubtaskTodoIds = ViewModel.AllItems
-            .Where(item => item.HasSubtasks && item.SubtasksExpanded)
+            .Where(item => item.HasSubtasks && item.SubtasksExpandedByUser)
             .Select(item => item.Id)
             .ToList();
         _settings.Current.HideCompletedSubtaskTodoIds = ViewModel.AllItems
@@ -707,6 +436,7 @@ public sealed partial class MainWindow : Window
             {
                 var done = box.IsChecked == true;
                 ViewModel.SetSubtaskDone(item, subtask, done);
+                UpdateFilterVisuals();
                 if (_settings.Current.PromptToCompleteParentTask && done && !item.IsDone &&
                     item.Subtasks.Count > 0 && item.Subtasks.All(s => s.IsDone))
                 {
@@ -812,7 +542,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
-        var card = FindTaggedChild<Border>(container, "TodoCard");
+        var card = container as Border ?? FindTaggedChild<Border>(container, "TodoCard");
         if (card is null || card.ActualHeight <= 0)
         {
             return false;
@@ -1117,7 +847,6 @@ public sealed partial class MainWindow : Window
             subtask.AppleTags,
             ViewModel.KnownAppleTags);
         _subtaskEditor = dialog;
-        _suppressAddCommit = true;
         _dialogOpen = true;
         CancelDockRetract();
         try
@@ -1139,7 +868,6 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _suppressAddCommit = false;
             _dialogOpen = false;
             _subtaskEditor = null;
         }
@@ -1198,7 +926,6 @@ public sealed partial class MainWindow : Window
         return dialog;
     }
 
-    // 悬停整张卡片时显示新增子任务操作；收藏星标只在已收藏任务的标题左侧显示。
     private void TodoCard_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is not Border card)
@@ -1241,33 +968,38 @@ public sealed partial class MainWindow : Window
 
     private async void ClearCompleted_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.DoneCount == 0)
+        FlushPendingSearch();
+        var ids = ViewModel.Items.Where(item => item.IsDone).Select(item => item.Id).ToHashSet();
+        if (ids.Count == 0)
         {
             return;
         }
 
-        if (_settings.Current.ConfirmBeforeDelete)
+        var confirm = _settings.Current.ConfirmBeforeDelete;
+        if (confirm)
         {
-            var dialog = CreateCardDialog(
-                "清除已完成",
-                $"确定删除 {ViewModel.DoneCount} 条已完成待办吗？",
-                "清除");
+            var dialog = CreateCardDialog("清除已完成", $"删除当前显示的 {ids.Count} 条已完成待办？", "清除");
             if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             {
                 return;
             }
-
-            ViewModel.ClearCompleted();
-            UpdateFilterVisuals();
-            return;
         }
 
-        var removed = ViewModel.ClearCompleted();
-        UpdateFilterVisuals();
-        if (removed.Count > 0)
+        ClearMultiSelection();
+        try
         {
-            ShowUndo($"已清除 {removed.Count} 条已完成", removed);
+            var removed = ViewModel.ClearCompleted(ids);
+            if (!confirm && removed.Count > 0)
+            {
+                ShowUndo($"已清除 {removed.Count} 条已完成", removed);
+            }
         }
+        catch (Exception exception)
+        {
+            ReloadAppleList();
+            ShowToast($"清除失败，{exception.Message}");
+        }
+        UpdateFilterVisuals();
     }
 
     private TodoItem? _menuItem;
@@ -1331,35 +1063,21 @@ public sealed partial class MainWindow : Window
         return TimeSpan.FromMinutes(minutes % (24 * 60));
     }
 
-    private void SubtaskNote_Loaded(object sender, RoutedEventArgs e)
+    private void CardText_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args)
     {
-        if (sender is TextBlock tb)
+        if (!sender.IsTextTrimmed)
         {
-            SyncSubtaskNoteToolTip(tb);
+            ToolTipService.SetToolTip(sender, null);
+            return;
         }
-    }
 
-    private void SubtaskNote_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args) =>
-        SyncSubtaskNoteToolTip(sender);
-
-    private static void SyncSubtaskNoteToolTip(TextBlock tb)
-    {
-        if (tb.IsTextTrimmed && !string.IsNullOrWhiteSpace(tb.Text))
+        var preview = new TextBlock { MaxWidth = 320, TextWrapping = TextWrapping.Wrap };
+        preview.SetBinding(TextBlock.TextProperty, new Microsoft.UI.Xaml.Data.Binding
         {
-            ToolTipService.SetToolTip(tb, new ToolTip
-            {
-                Content = new TextBlock
-                {
-                    Text = tb.Text,
-                    MaxWidth = 280,
-                    TextWrapping = TextWrapping.Wrap,
-                },
-            });
-        }
-        else
-        {
-            ToolTipService.SetToolTip(tb, null);
-        }
+            Source = sender,
+            Path = new PropertyPath(nameof(TextBlock.Text)),
+        });
+        ToolTipService.SetToolTip(sender, new ToolTip { Content = preview });
     }
 
     private void RowDueToday_Click(object sender, RoutedEventArgs e)

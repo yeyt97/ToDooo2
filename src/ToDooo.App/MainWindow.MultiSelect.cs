@@ -1,12 +1,9 @@
-using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using ToDooo.Helpers;
 using ToDooo.Models;
-using ToDooo.ViewModels;
 using Windows.System;
 using Windows.UI.Core;
 
@@ -20,6 +17,7 @@ public sealed partial class MainWindow
 {
     private readonly HashSet<long> _selectedTodoIds = [];
     private long? _lastSelectedTodoId;
+    private bool _selectionRefreshQueued;
 
     private bool HasMultiSelection => _selectedTodoIds.Count > 0;
 
@@ -34,10 +32,6 @@ public sealed partial class MainWindow
         {
             return;
         }
-
-        // 编辑器会在 Tapped 前提交；在按下时记住这次点击是否用于结束改名。
-        _cardPressedWhileRenaming = InlineTitleEditor.ActiveTitle is { } title &&
-            ReferenceEquals(title.XamlRoot, card.XamlRoot);
 
         var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(CoreVirtualKeyStates.Down);
@@ -89,37 +83,38 @@ public sealed partial class MainWindow
         UpdateMultiSelectionVisuals();
     }
 
+    private void ReconcileSelection()
+    {
+        _selectionRefreshQueued = false;
+        if (!HasMultiSelection)
+        {
+            return;
+        }
+
+        _selectedTodoIds.IntersectWith(ViewModel.Items.Select(item => item.Id));
+        UpdateMultiSelectionVisuals();
+    }
+
     private void UpdateMultiSelectionVisuals()
     {
-        var accentBrush = Application.Current.Resources["AccentBrush"] as SolidColorBrush;
-        var selectedStroke = accentBrush is not null
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, accentBrush.Color.R, accentBrush.Color.G, accentBrush.Color.B))
-            : (Brush)Application.Current.Resources["AccentBrush"];
-        var normalStroke = (Brush)Application.Current.Resources["ItemCardStrokeBrush"];
-
-        for (var i = 0; i < TodoList.Items.Count; i++)
+        foreach (var item in ViewModel.AllItems)
         {
-            if (TodoList.ContainerFromIndex(i) is not ListViewItem container)
-            {
-                continue;
-            }
-
-            if (container.ContentTemplateRoot is Border card && container.Content is TodoItem item)
-            {
-                var selected = _selectedTodoIds.Contains(item.Id);
-                card.BorderBrush = selected ? selectedStroke : normalStroke;
-                card.BorderThickness = new Thickness(selected ? 2 : 1);
-            }
+            item.IsSelected = _selectedTodoIds.Contains(item.Id);
         }
 
         if (_selectedTodoIds.Count > 0)
         {
             BatchCountText.Text = $"已选 {_selectedTodoIds.Count} 项";
-            BatchBar.Visibility = Visibility.Visible;
+            if (BatchBar.Visibility != Visibility.Visible)
+            {
+                BatchBar.Visibility = Visibility.Visible;
+                Motion.Enter(BatchBar, vertical: 6);
+            }
         }
         else
         {
             BatchBar.Visibility = Visibility.Collapsed;
+            _lastSelectedTodoId = null;
         }
     }
 
@@ -131,7 +126,6 @@ public sealed partial class MainWindow
         }
 
         _selectedTodoIds.Clear();
-        _lastSelectedTodoId = null;
         UpdateMultiSelectionVisuals();
     }
 
@@ -171,32 +165,36 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (_settings.Current.ConfirmBeforeDelete)
+        var confirm = _settings.Current.ConfirmBeforeDelete;
+        if (confirm)
         {
             var dialog = CreateCardDialog("删除待办", $"确定删除选中的 {targets.Count} 条待办吗？", "删除");
             if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             {
                 return;
             }
-
-            foreach (var item in targets)
-            {
-                ViewModel.Delete(item);
-            }
-
-            ClearMultiSelection();
-            UpdateFilterVisuals();
-            return;
         }
 
+        ClearMultiSelection();
         foreach (var item in targets)
         {
             ViewModel.Delete(item);
         }
 
-        ClearMultiSelection();
         UpdateFilterVisuals();
-        ShowUndo($"已删除 {targets.Count} 条待办", targets);
+        if (!confirm)
+        {
+            ShowUndo($"已删除 {targets.Count} 条待办", targets);
+        }
+    }
+
+    private void CancelSelection_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (HasMultiSelection)
+        {
+            args.Handled = true;
+            ClearMultiSelection();
+        }
     }
 
     private void BatchClear_Click(object sender, RoutedEventArgs e) => ClearMultiSelection();

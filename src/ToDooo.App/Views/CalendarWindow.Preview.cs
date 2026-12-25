@@ -20,12 +20,13 @@ namespace ToDooo.Views;
 /// 光这套东西就占了一千多行，改一处得在几千行里翻。
 /// </summary>
 public sealed partial class CalendarWindow
-{    private Grid BuildDetailRow(CalendarEntry entry)
+{
+    private Grid BuildDetailRow(CalendarEntry entry)
     {
         var scale = GetUiScale();
         var row = new Grid
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8, Math.Round(6 * scale), 8, Math.Round(6 * scale)),
             Background = (Brush)Application.Current.Resources["LayerFillSecondaryBrush"],
             CanDrag = true,
@@ -46,12 +47,10 @@ public sealed partial class CalendarWindow
         AttachEntryContextFlyout(row, entry);
 
         var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        // 与主界面待办行一致：可直接点选的圆圈 + 标签色竖线。
         var check = new CheckBox
         {
             IsChecked = entry.IsDone,
@@ -83,23 +82,13 @@ public sealed partial class CalendarWindow
         };
         content.Children.Add(check);
 
-        var bar = new Border
-        {
-            Width = 3,
-            CornerRadius = new CornerRadius(1.5),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = ListMarkerBrush(entry),
-        };
-        Grid.SetColumn(bar, 1);
-        content.Children.Add(bar);
-
         var title = new TextBlock
         {
             Text = entry.Title,
-            FontSize = Math.Round(12 * scale * CalendarFontFactor(), 1),
+            FontSize = Math.Round(13 * scale * CalendarFontFactor(), 1),
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
-            TextTrimming = TextTrimming.Clip,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources[
                 entry.IsDone ? "TextMutedBrush" : "TextPrimaryBrush"],
@@ -109,18 +98,18 @@ public sealed partial class CalendarWindow
         };
         EnableEntryTitleEditing(title, entry);
         SetTitleToolTip(title, entry.FullTitle);
-        Grid.SetColumn(title, 2);
+        Grid.SetColumn(title, 1);
         content.Children.Add(title);
 
         var time = new TextBlock
         {
             Text = entry.DueAt?.ToString("HH:mm") ?? string.Empty,
-            FontSize = Math.Round(11 * scale * CalendarFontFactor(), 1),
+            FontSize = Math.Round(12 * scale * CalendarFontFactor(), 1),
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources[
                 entry.IsOverdue ? "OverdueBrush" : "TextMutedBrush"],
         };
-        Grid.SetColumn(time, 3);
+        Grid.SetColumn(time, 2);
         content.Children.Add(time);
 
         row.Children.Add(content);
@@ -156,7 +145,7 @@ public sealed partial class CalendarWindow
         var row = new Grid
         {
             // 缩进表示层级：从主任务文字左缘起排。
-            Padding = new Thickness(Math.Round(34 * scale), 2, 6, 2),
+            Padding = new Thickness(36, 3, 8, 3),
             Background = (Brush)Application.Current.Resources["TransparentBrush"],
             CanDrag = true,
         };
@@ -176,12 +165,10 @@ public sealed partial class CalendarWindow
         AttachEntryContextFlyout(row, entry);
 
         var content = new Grid { ColumnSpacing = 8 };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        // 子任务同样用可点的圆圈 + 细一点的标签色竖线，只靠缩进区分层级。
         var check = new CheckBox
         {
             IsChecked = subtask.IsDone,
@@ -204,23 +191,12 @@ public sealed partial class CalendarWindow
         };
         content.Children.Add(check);
 
-        var bar = new Border
-        {
-            Width = 2,
-            CornerRadius = new CornerRadius(1),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Opacity = 0.7,
-            Background = ListMarkerBrush(entry),
-        };
-        Grid.SetColumn(bar, 1);
-        content.Children.Add(bar);
-
         var title = new TextBlock
         {
             Text = subtask.Title,
             FontSize = Math.Round(11 * scale * CalendarFontFactor(), 1),
             MaxLines = 1,
-            TextTrimming = TextTrimming.Clip,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources[
                 subtask.IsDone ? "TextMutedBrush" : "TextSecondaryBrush"],
@@ -230,7 +206,7 @@ public sealed partial class CalendarWindow
         };
         EnableEntryTitleEditing(title, entry);
         SetTitleToolTip(title, entry.FullTitle);
-        Grid.SetColumn(title, 2);
+        Grid.SetColumn(title, 1);
         content.Children.Add(title);
 
         var due = subtask.DueAt;
@@ -255,7 +231,7 @@ public sealed partial class CalendarWindow
                 Foreground = (Brush)Application.Current.Resources[
                     entry.IsOverdue ? "OverdueBrush" : "TextMutedBrush"],
             };
-            Grid.SetColumn(time, 3);
+            Grid.SetColumn(time, 2);
             content.Children.Add(time);
         }
 
@@ -333,19 +309,9 @@ public sealed partial class CalendarWindow
 
             var panel = new StackPanel { Spacing = 10, MinWidth = Math.Round(330 * scale) };
 
-            // 主卡片：中性标记竖条 + 完成勾 + 标题 + 时间/状态，与日程详情同一版式。
             var headerGrid = new Grid { ColumnSpacing = Math.Round(10 * scale) };
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            headerGrid.Children.Add(new Border
-            {
-                Width = 4,
-                CornerRadius = new CornerRadius(2),
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Background = ListMarkerBrush(entry),
-            });
 
             var completionBox = new CheckBox
             {
@@ -356,7 +322,6 @@ public sealed partial class CalendarWindow
             };
             ApplyListAccent(completionBox, entry);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(completionBox, "标记完成");
-            Grid.SetColumn(completionBox, 1);
             headerGrid.Children.Add(completionBox);
 
             var headerText = new StackPanel { Spacing = Math.Round(6 * scale) };
@@ -394,7 +359,7 @@ public sealed partial class CalendarWindow
                 entry.IsDone ? "已完成" : entry.IsOverdue ? "已逾期" : "未完成");
             statusValueText.Foreground = entry.IsOverdue ? overdue : secondary;
 
-            Grid.SetColumn(headerText, 2);
+            Grid.SetColumn(headerText, 1);
             headerGrid.Children.Add(headerText);
             panel.Children.Add(Card(headerGrid));
 

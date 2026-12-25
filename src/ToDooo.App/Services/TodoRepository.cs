@@ -482,17 +482,23 @@ public class TodoRepository
         transaction.Commit();
     }
 
-    public virtual void ClearCompleted() => Guarded("清除已完成", ClearCompletedCore);
-
-    private void ClearCompletedCore()
+    public virtual void DeleteCompleted(IReadOnlySet<long> ids)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
-            DELETE FROM subtasks WHERE todo_id IN (SELECT id FROM todos WHERE is_done = 1);
-            DELETE FROM todos WHERE is_done = 1;
+            DELETE FROM subtasks WHERE todo_id IN (SELECT id FROM todos WHERE id = $id AND is_done = 1);
+            DELETE FROM todos WHERE id = $id AND is_done = 1;
             """;
-        command.ExecuteNonQuery();
+        var idParameter = command.Parameters.Add("$id", SqliteType.Integer);
+        foreach (var id in ids)
+        {
+            idParameter.Value = id;
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private SqliteConnection Open()

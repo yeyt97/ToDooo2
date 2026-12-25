@@ -809,6 +809,9 @@ public sealed partial class TodoEditorDialog : Window
         RenderSubtasks();
     }
 
-    private void UpdateSubtaskCount() =>
+    private void UpdateSubtaskCount()
+    {
+        SubtaskCountText.Visibility = _subtaskDrafts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SubtaskCountText.Text = $"{_subtaskDrafts.Count(draft => draft.Done)}/{_subtaskDrafts.Count}";
+    }
 }

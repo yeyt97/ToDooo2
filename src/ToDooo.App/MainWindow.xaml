@@ -44,9 +44,6 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -125,7 +122,7 @@
                         PointerReleased="DragRegion_PointerReleased">
                         <TextBlock
                             x:Name="MainTitleText"
-                            Text="ToDooo"
+                            Text="ToDooo2"
                             FontSize="15"
                             FontWeight="SemiBold"
                             Foreground="{ThemeResource TextPrimaryBrush}"
@@ -172,6 +169,7 @@
                         x:Name="CalendarButton"
                         Grid.Column="3"
                         AutomationProperties.Name="日历"
+                        ToolTipService.ToolTip="日历"
                         Style="{StaticResource FlatIconButtonStyle}"
                         Click="CalendarButton_Click">
                         <FontIcon Glyph="&#xE787;" FontSize="14" />
@@ -189,6 +187,7 @@
                         x:Name="SettingsButton"
                         Grid.Column="5"
                         AutomationProperties.Name="设置"
+                        ToolTipService.ToolTip="设置"
                         Style="{StaticResource FlatIconButtonStyle}"
                         Click="SettingsButton_Click">
                         <FontIcon Glyph="&#xE713;" FontSize="14" />
@@ -213,165 +212,19 @@
                     </Button>
                 </Grid>
 
-                <!--  分段筛选条（DeskBox Segmented）  -->
-                <Border
-                    Grid.Row="1" Visibility="Collapsed"
-                    Margin="12,0,12,8"
-                    Padding="3"
-                    Background="{ThemeResource SegmentBarBrush}"
-                    BorderBrush="{ThemeResource LayerStrokeBrush}"
-                    BorderThickness="1"
-                    CornerRadius="{StaticResource SegmentCornerRadius}">
-                    <Grid ColumnSpacing="2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button
-                            x:Name="AllFilterButton"
-                            Grid.Column="0"
-                            AutomationProperties.Name="全部"
-                            Style="{StaticResource SegmentButtonStyle}"
-                            Click="AllFilter_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Text="全部" FontSize="11" VerticalAlignment="Center" />
-                                <TextBlock
-                                    Text="{x:Bind ViewModel.AllCount, Mode=OneWay}"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="ActiveStat"
-                            Grid.Column="1"
-                            AutomationProperties.Name="进行中"
-                            Style="{StaticResource StatButtonStyle}"
-                            Click="ActiveFilter_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Text="进行中" FontSize="11" VerticalAlignment="Center" />
-                                <TextBlock
-                                    Text="{x:Bind ViewModel.ActiveCount, Mode=OneWay}"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="ImportantStat"
-                            Grid.Column="2"
-                            AutomationProperties.Name="重要"
-                            Style="{StaticResource StatButtonStyle}"
-                            Click="ImportantFilter_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Text="重要" FontSize="11" VerticalAlignment="Center" />
-                                <TextBlock
-                                    Text="{x:Bind ViewModel.ImportantCount, Mode=OneWay}"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="DoneStat"
-                            Grid.Column="3"
-                            AutomationProperties.Name="已完成"
-                            Style="{StaticResource StatButtonStyle}"
-                            Click="DoneFilter_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Text="已完成" FontSize="11" VerticalAlignment="Center" />
-                                <TextBlock
-                                    Text="{x:Bind ViewModel.DoneCount, Mode=OneWay}"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                </Border>
-
-                <!--  智能视图 / 完成时间筛选  -->
-                <Grid
-                    Grid.Row="3"
-                    Margin="14,0,14,8"
-                    ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel
+                <Grid Grid.Row="1" Margin="12,0,12,0">
+                    <controls:WrapPanel
                         x:Name="SmartViewPanel"
-                        Grid.ColumnSpan="2"
-                        Orientation="Horizontal"
-                        Spacing="6" />
-                    <StackPanel
+                        HorizontalSpacing="2"
+                        VerticalSpacing="2" />
+                    <controls:WrapPanel
                         x:Name="DoneRangePanel"
-                        Grid.ColumnSpan="2"
-                        Orientation="Horizontal"
-                        Spacing="6"
+                        HorizontalSpacing="2"
+                        VerticalSpacing="2"
                         Visibility="Collapsed" />
                 </Grid>
 
-                <!--  添加入口：常驻输入框，回车或离焦即提交；右侧清除 + 详细新建  -->
-                <Grid
-                    x:Name="AddBar"
-                    Grid.Row="4"
-                    Height="46"
-                    Margin="12,0,12,8"
-                    Visibility="Collapsed">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Border
-                        Grid.ColumnSpan="3"
-                        Background="{ThemeResource ItemCardBrush}"
-                        BorderBrush="{ThemeResource ItemCardStrokeBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{StaticResource ItemCornerRadius}" />
-                    <TextBox
-                        x:Name="AddTextBox"
-                        Grid.Column="0"
-                        MinHeight="46"
-                        MaxHeight="140"
-                        Margin="12,0,4,0"
-                        Padding="0,12,0,12"
-                        AcceptsReturn="False"
-                        ScrollViewer.VerticalScrollBarVisibility="Auto"
-                        Style="{StaticResource AddTextBoxStyle}"
-                        TextWrapping="Wrap"
-                        TextChanged="AddTextBox_TextChanged"
-                        KeyDown="AddTextBox_KeyDown"
-                        LostFocus="AddTextBox_LostFocus"
-                        TextCompositionStarted="AddTextBox_TextCompositionStarted"
-                        TextCompositionEnded="AddTextBox_TextCompositionEnded" />
-                    <Button
-                        x:Name="ClearAddButton"
-                        Grid.Column="1"
-                        AutomationProperties.Name="清除输入"
-                        Margin="0,0,2,0"
-                        Visibility="Collapsed"
-                        Style="{StaticResource CardActionButtonStyle}"
-                        Click="ClearAddButton_Click">
-                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                    </Button>
-                    <Button
-                        x:Name="AddDetailButton"
-                        Grid.Column="2"
-                        AutomationProperties.Name="详细添加"
-                        Margin="0,0,6,0"
-                        Style="{StaticResource CardActionButtonStyle}"
-                        Click="AddDetailButton_Click">
-                        <FontIcon Glyph="&#xE70F;" FontSize="13" />
-                    </Button>
-                </Grid>
-
-                <!--  卡片式列表  -->
-                <Grid Grid.Row="5">
+                <Grid Grid.Row="2">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -379,8 +232,7 @@
                     </Grid.RowDefinitions>
                     <Grid
                         Grid.Row="0"
-                        Margin="12,0,12,2"
-                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.TabbedListMode), Mode=OneWay}">
+                        Margin="12,4,12,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -388,7 +240,8 @@
                         <ListView
                             x:Name="CloudTabList"
                             Grid.Column="0"
-                            Height="30"
+                            Height="34"
+                            PointerWheelChanged="CloudTabList_PointerWheelChanged"
                             Padding="0"
                             ItemsSource="{x:Bind ViewModel.CloudTabs, Mode=OneWay}"
                             SelectionMode="None"
@@ -424,7 +277,7 @@
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:CloudListTab">
                                     <Grid
-                                        MinHeight="26"
+                                        MinHeight="32"
                                         AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
                                         AllowDrop="True"
                                         Background="Transparent"
@@ -432,35 +285,42 @@
                                         DragOver="CloudTabItem_DragOver"
                                         Drop="CloudTabItem_Drop">
                                         <Grid
-                                            MinHeight="26"
+                                            MinHeight="30"
                                             Margin="2,0"
-                                            Padding="10,3"
+                                            Padding="10,4"
                                             Background="{x:Bind helpers:Bind.TabBackground(IsSelected), Mode=OneWay}"
-                                            CornerRadius="12">
-                                            <StackPanel
-                                                Orientation="Horizontal"
-                                                Spacing="5"
-                                                VerticalAlignment="Center">
-                                                <Border
-                                                    Width="7"
-                                                    Height="7"
-                                                    VerticalAlignment="Center"
-                                                    Background="{x:Bind helpers:Bind.CloudListBrush(Color), Mode=OneWay}"
-                                                    CornerRadius="3.5"
-                                                    Visibility="{x:Bind helpers:Bind.Visible(Color), Mode=OneWay}" />
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    FontSize="12"
-                                                    FontWeight="SemiBold"
-                                                    Foreground="{x:Bind helpers:Bind.TabForeground(IsSelected), Mode=OneWay}"
-                                                    Text="{x:Bind Title, Mode=OneWay}" />
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    FontSize="11"
-                                                    Foreground="{x:Bind helpers:Bind.TabForeground(IsSelected), Mode=OneWay}"
-                                                    Opacity="0.65"
-                                                    Text="{x:Bind Count, Mode=OneWay}" />
-                                            </StackPanel>
+                                            ColumnSpacing="6"
+                                            CornerRadius="9">
+                                            <Grid.BackgroundTransition>
+                                                <BrushTransition Duration="0:0:0.12" />
+                                            </Grid.BackgroundTransition>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Ellipse
+                                                Width="8"
+                                                Height="8"
+                                                VerticalAlignment="Center"
+                                                Fill="{x:Bind helpers:Bind.CloudListOrAccentBrush(Color), Mode=OneWay}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                MaxWidth="156"
+                                                VerticalAlignment="Center"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                Foreground="{x:Bind helpers:Bind.TabForeground(IsSelected), Mode=OneWay}"
+                                                Text="{x:Bind Title, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis"
+                                                ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{x:Bind helpers:Bind.TabForeground(IsSelected), Mode=OneWay}"
+                                                Opacity="0.78"
+                                                Text="{x:Bind Count, Mode=OneWay}" />
                                         </Grid>
                                         <Border
                                             Tag="TabDropIndicator"
@@ -481,16 +341,17 @@
                             Grid.Column="1"
                             Margin="4,0,0,0"
                             AutomationProperties.Name="搜索"
+                            ToolTipService.ToolTip="搜索 (Ctrl+F)"
                             Style="{StaticResource FlatIconButtonStyle}"
                             Click="SearchButton_Click">
-                            <FontIcon Glyph="&#xE721;" FontSize="13" />
+                            <FontIcon x:Name="SearchIcon" Glyph="&#xE721;" FontSize="14" />
                         </Button>
                     </Grid>
                     <Grid
                         x:Name="SearchBar"
                         Grid.Row="1"
-                        Height="30"
-                        Margin="12,6,12,2"
+                        Height="36"
+                        Margin="12,0,12,5"
                         VerticalAlignment="Center"
                         Visibility="Collapsed">
                         <Border
@@ -498,7 +359,7 @@
                             BorderBrush="{ThemeResource ItemCardStrokeBrush}"
                             BorderThickness="1"
                             CornerRadius="8" />
-                        <Grid Padding="8,0,4,0" ColumnSpacing="4">
+                        <Grid Padding="12,0,4,0" ColumnSpacing="4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -506,17 +367,18 @@
                             <TextBox
                                 x:Name="SearchBox"
                                 Grid.Column="0"
-                                Height="30"
-                                AutomationProperties.Name="搜索待办"
+                                Height="36"
+                                VerticalContentAlignment="Center"
+                                AutomationProperties.Name="搜索当前列表"
                                 KeyDown="SearchBox_KeyDown"
-                                LostFocus="SearchBox_LostFocus"
-                                PlaceholderText=""
+                                PlaceholderText="搜索标题、备注或标签"
                                 Style="{StaticResource AddTextBoxStyle}"
                                 TextChanged="SearchBox_TextChanged" />
                             <Button
                                 x:Name="ClearSearchButton"
                                 Grid.Column="1"
                                 AutomationProperties.Name="清除搜索"
+                                ToolTipService.ToolTip="清除搜索"
                                 Click="ClearSearch_Click"
                                 Style="{StaticResource CardActionButtonStyle}"
                                 Visibility="Collapsed">
@@ -535,694 +397,429 @@
                             </Button>
                         </Grid>
                     </Grid>
-                    <Grid Grid.Row="2">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid x:Name="TodoContentHost" Grid.Row="1">
-                    <ListView
-                        x:Name="TodoList"
-                        Padding="12,0,12,80"
-                        AllowDrop="True"
-                        CanDragItems="True"
-                        CanReorderItems="True"
-                        DragItemsCompleted="TodoList_DragItemsCompleted"
-                        DragItemsStarting="TodoList_DragItemsStarting"
-                        ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
-                        SelectionMode="None"
-                        ScrollViewer.VerticalScrollBarVisibility="Hidden">
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:TodoItem">
-                                <StackPanel
-                                    AllowDrop="True"
-                                    DragOver="TodoListItem_DragOver"
-                                    Drop="TodoListItem_Drop">
-                                    <Grid
-                                        MinHeight="28"
-                                        Margin="0,8,0,2"
-                                        Padding="6,4"
-                                        Background="Transparent"
-                                        ColumnSpacing="4"
-                                        PointerEntered="AppleListGroup_PointerEntered"
-                                        PointerExited="AppleListGroup_PointerExited"
-                                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListHeader), Mode=OneWay}">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="8" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="20" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="12" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button
-                                            Grid.ColumnSpan="5"
-                                            Margin="-6,-4"
-                                            Padding="0"
-                                            HorizontalAlignment="Stretch"
-                                            VerticalAlignment="Stretch"
-                                            AutomationProperties.Name="{x:Bind CloudListTitle, Mode=OneWay}"
-                                            Click="AppleListGroup_Click"
-                                            Style="{StaticResource ListGroupHeaderStyle}" />
-                                        <Border
-                                            Width="8"
-                                            Height="8"
-                                            VerticalAlignment="Center"
-                                            CornerRadius="4"
-                                            IsHitTestVisible="False"
-                                            Background="{x:Bind helpers:Bind.CloudListBrush(CloudListColor), Mode=OneWay}" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            FontSize="12"
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource TextSecondaryBrush}"
-                                            IsHitTestVisible="False"
-                                            Text="{x:Bind CloudListTitle, Mode=OneWay}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <Button
-                                            Grid.Column="2"
-                                            Tag="ListGroupAddButton"
-                                            Width="20"
-                                            Height="20"
-                                            MinWidth="0"
-                                            MinHeight="0"
-                                            Padding="0"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.Name="添加任务"
-                                            Click="AppleListAddButton_Click"
-                                            IsHitTestVisible="False"
-                                            Opacity="0"
-                                            Style="{StaticResource CardActionButtonStyle}">
-                                            <FontIcon
-                                                Glyph="&#xE710;"
-                                                FontSize="11"
-                                                Foreground="{ThemeResource TextSecondaryBrush}" />
-                                        </Button>
-                                        <TextBlock
-                                            Grid.Column="3"
-                                            VerticalAlignment="Center"
-                                            FontSize="11"
-                                            Foreground="{ThemeResource TextMutedBrush}"
-                                            IsHitTestVisible="False"
-                                            Text="{x:Bind ListGroupCountText, Mode=OneWay}" />
-                                        <FontIcon
-                                            Grid.Column="4"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            FontSize="10"
-                                            Foreground="{ThemeResource TextSecondaryBrush}"
-                                            IsHitTestVisible="False"
-                                            Glyph="{x:Bind helpers:Bind.ChevronGlyph(ListGroupExpanded), Mode=OneWay}" />
-                                    </Grid>
+                    <Grid x:Name="TodoContentHost" Grid.Row="2">
+                        <ListView
+                            x:Name="TodoList"
+                            Padding="12,0,12,80"
+                            AllowDrop="True"
+                            CanDragItems="True"
+                            CanReorderItems="True"
+                            DragItemsCompleted="TodoList_DragItemsCompleted"
+                            DragItemsStarting="TodoList_DragItemsStarting"
+                            ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
+                            SelectionMode="None"
+                            ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="models:TodoItem">
                                     <Border
-                                        Tag="ListGroupAddCard"
+                                        Tag="TodoCard"
+                                        AllowDrop="True"
+                                        DragOver="TodoListItem_DragOver"
+                                        Drop="TodoListItem_Drop"
                                         Style="{StaticResource TodoCardBorderStyle}"
-                                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListHeader, ListAddActive), Mode=OneWay}">
-                                        <Grid ColumnSpacing="2">
+                                        BorderBrush="{x:Bind helpers:Bind.SelectionStroke(IsSelected), Mode=OneWay}"
+                                        PointerEntered="TodoCard_PointerEntered"
+                                        PointerExited="TodoCard_PointerExited"
+                                        PointerPressed="TodoCard_PointerPressed">
+                                        <Border.BackgroundTransition>
+                                            <BrushTransition Duration="0:0:0.12" />
+                                        </Border.BackgroundTransition>
+                                        <Border.ContextFlyout>
+                                            <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
+                                                <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
+                                                <MenuFlyoutItem Text="添加子任务" Click="RowAddSubtask_Click" />
+                                                <MenuFlyoutSubItem Text="截止时间">
+                                                    <MenuFlyoutItem Text="今天" Click="RowDueToday_Click" />
+                                                    <MenuFlyoutItem Text="明天" Click="RowDueTomorrow_Click" />
+                                                    <MenuFlyoutItem Text="下周一" Click="RowDueNextMonday_Click" />
+                                                    <MenuFlyoutItem Text="设置时间…" Click="RowDuePick_Click" />
+                                                    <MenuFlyoutSeparator />
+                                                    <MenuFlyoutItem Text="清除时间" Click="RowDueClear_Click" />
+                                                </MenuFlyoutSubItem>
+                                                <MenuFlyoutItem Text="10 分钟后再提醒" Click="RowSnooze_Click" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="删除" Click="RowDelete_Click" />
+                                            </MenuFlyout>
+                                        </Border.ContextFlyout>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" MinHeight="32" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="32" />
-                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="30" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <CheckBox
-                                                Grid.Column="0"
+                                                Width="30"
+                                                Height="32"
                                                 AutomationProperties.Name="标记完成"
-                                                IsChecked="False"
-                                                IsHitTestVisible="False"
-                                                IsTabStop="False"
+                                                BorderBrush="{x:Bind helpers:Bind.CloudListOrAccentBrush(CloudListColor), Mode=OneWay}"
+                                                Background="{x:Bind helpers:Bind.CloudListOrAccentBrush(CloudListColor), Mode=OneWay}"
+                                                Foreground="{x:Bind helpers:Bind.CloudListForeground(CloudListColor), Mode=OneWay}"
                                                 Style="{StaticResource TodoCompletionCheckBoxStyle}"
-                                                VerticalAlignment="Center" />
-                                            <Border
+                                                IsChecked="{x:Bind IsDone, Mode=OneWay}"
+                                                Click="DoneCheckBox_Click"
+                                                VerticalAlignment="Top" />
+                                            <StackPanel
                                                 Grid.Column="1"
-                                                Width="3"
-                                                Height="20"
-                                                Margin="0,0,5,0"
-                                                VerticalAlignment="Center"
-                                                Background="{x:Bind helpers:Bind.CloudListBrush(CloudListColor), Mode=OneWay}"
-                                                CornerRadius="1.5"
-                                                Visibility="{x:Bind helpers:Bind.Visible(CloudListColor), Mode=OneWay}" />
-                                            <TextBox
-                                                Grid.Column="2"
-                                                MinHeight="32"
-                                                MaxHeight="96"
-                                                AcceptsReturn="False"
-                                                ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                                TextWrapping="Wrap"
-                                                VerticalContentAlignment="Center"
-                                                FontSize="13"
-                                                Tag="ListGroupAddBox"
-                                                GotFocus="ListGroupAddBox_GotFocus"
-                                                KeyDown="ListGroupAddBox_KeyDown"
-                                                LostFocus="ListGroupAddBox_LostFocus"
-                                                TextCompositionStarted="AddTextBox_TextCompositionStarted"
-                                                TextCompositionEnded="AddTextBox_TextCompositionEnded"
-                                                Style="{StaticResource AddTextBoxStyle}" />
-                                            <Button
-                                                Grid.Column="3"
-                                                AutomationProperties.Name="保存任务"
-                                                Tag="ListGroupAddCheck"
-                                                Width="28"
-                                                Height="28"
-                                                MinWidth="0"
-                                                MinHeight="0"
-                                                Padding="0"
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource LinkButtonStyle}"
-                                                Click="ListGroupAddCheck_Click">
-                                                <FontIcon
-                                                    Glyph="&#xE73E;"
-                                                    FontSize="14"
-                                                    Foreground="{ThemeResource AccentBrush}" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                    <Border
-                                        Tag="TodoCard"
-                                        Style="{StaticResource TodoCardBorderStyle}"
-                                        PointerEntered="TodoCard_PointerEntered"
-                                        PointerExited="TodoCard_PointerExited"
-                                        PointerPressed="TodoCard_PointerPressed"
-                                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListCard), Mode=OneWay}"
-                                        >
-                                    <Border.ContextFlyout>
-                                        <MenuFlyout Opening="RowFlyout_Opening" Closed="RowFlyout_Closed">
-                                            <MenuFlyoutItem Text="编辑…" Click="RowEdit_Click" />
-                                            <MenuFlyoutItem Text="添加子任务" Click="RowAddSubtask_Click" />
-                                            <MenuFlyoutSubItem Text="截止时间">
-                                                <MenuFlyoutItem Text="今天" Click="RowDueToday_Click" />
-                                                <MenuFlyoutItem Text="明天" Click="RowDueTomorrow_Click" />
-                                                <MenuFlyoutItem Text="下周一" Click="RowDueNextMonday_Click" />
-                                                <MenuFlyoutItem Text="设置时间…" Click="RowDuePick_Click" />
-                                                <MenuFlyoutSeparator />
-                                                <MenuFlyoutItem Text="清除时间" Click="RowDueClear_Click" />
-                                            </MenuFlyoutSubItem>
-                                            <MenuFlyoutItem Text="10 分钟后再提醒" Click="RowSnooze_Click" />
-                                            <MenuFlyoutSeparator />
-                                            <MenuFlyoutItem Text="删除" Click="RowDelete_Click" />
-                                        </MenuFlyout>
-                                    </Border.ContextFlyout>
-                                    <Grid ColumnSpacing="2">
-                                        <Grid.RowDefinitions>
-                                            <!--  固定填满 50 DIP 卡片的基础内容区：展开子任务只向下增高，主任务行不再上下跳  -->
-                                            <RowDefinition Height="Auto" MinHeight="36" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <CheckBox
-                                            Grid.Column="0"
-                                            AutomationProperties.Name="标记完成"
-                                             Margin="0,8,0,0"
-                                            Style="{StaticResource TodoCompletionCheckBoxStyle}"
-                                            IsChecked="{x:Bind IsDone, Mode=OneWay}"
-                                            Click="DoneCheckBox_Click"
-                                            Loaded="DoneCheckBox_Loaded"
-                                             VerticalAlignment="Top" />
-
-                                        <Border
-                                            Grid.Column="1"
-                                            Tag="RowTagBar"
-                                            Width="3"
-                                            Height="20"
-                                             Margin="0,8,5,0"
-                                             VerticalAlignment="Top"
-                                            Background="{x:Bind helpers:Bind.CloudListBrush(CloudListColor), Mode=OneWay}"
-                                            CornerRadius="1.5"
-                                            Visibility="{x:Bind helpers:Bind.Visible(CloudListColor), Mode=OneWay}" />
-
-                                        <StackPanel
-                                            Grid.Column="2"
-                                             Margin="0,8,0,0"
-                                            Spacing="3"
-                                             VerticalAlignment="Top"
-                                            Opacity="{x:Bind helpers:Bind.DoneOpacity(IsDone), Mode=OneWay}">
-                                            <Grid
-                                                Background="Transparent"
-                                                DoubleTapped="TodoTitle_DoubleTapped">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <!--  已收藏的任务在标题左侧显示一颗不可点击的星；未收藏时不占位。  -->
-                                                <Grid
-                                                    Grid.Column="0"
-                                                    Height="20"
-                                                    Margin="0,0,4,0"
-                                                    VerticalAlignment="Top"
-                                                    IsHitTestVisible="False"
-                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(IsImportant), Mode=OneWay}">
+                                                Margin="0,6,0,6"
+                                                Spacing="3"
+                                                VerticalAlignment="Top">
+                                                <Grid Background="Transparent" DoubleTapped="TodoTitle_DoubleTapped">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
                                                     <FontIcon
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="11"
+                                                        Height="20"
+                                                        Margin="0,0,5,0"
+                                                        VerticalAlignment="Top"
+                                                        IsHitTestVisible="False"
+                                                        Visibility="{x:Bind helpers:Bind.VisibleWhen(IsImportant), Mode=OneWay}"
+                                                        FontSize="12"
                                                         Glyph="&#xE735;"
                                                         Foreground="{ThemeResource AccentBrush}" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        Tag="TaskTitleText"
+                                                        IsTextTrimmedChanged="CardText_IsTextTrimmedChanged"
+                                                        Text="{x:Bind Title, Mode=OneWay}"
+                                                        FontSize="14"
+                                                        LineHeight="20"
+                                                        LineStackingStrategy="BlockLineHeight"
+                                                        MaxLines="2"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        TextWrapping="Wrap"
+                                                        Foreground="{x:Bind helpers:Bind.TitleBrush(IsDone), Mode=OneWay}"
+                                                        TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}" />
                                                 </Grid>
                                                 <TextBlock
-                                                    Grid.Column="1"
-                                                    Tag="TaskTitleText"
-                                                    HorizontalAlignment="Left"
-                                                    Text="{x:Bind Title, Mode=OneWay}"
-                                                    FontSize="13"
-                                                    LineHeight="20"
-                                                    LineStackingStrategy="BlockLineHeight"
-                                                    MaxLines="2"
-                                                    TextTrimming="CharacterEllipsis"
-                                                    TextWrapping="Wrap"
-                                                    Foreground="{x:Bind helpers:Bind.TitleBrush(IsDone), Mode=OneWay}"
-                                                    TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}" />
-                                            </Grid>
-                                            <StackPanel
-                                                Orientation="Horizontal"
-                                                Spacing="6"
-                                                Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}">
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
-                                                    Text="{x:Bind DueText, Mode=OneWay}"
-                                                    FontSize="11"
-                                                    TextTrimming="CharacterEllipsis"
-                                                    Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}" />
-                                            </StackPanel>
-                                            <StackPanel
-                                                Orientation="Horizontal"
-                                                Spacing="6"
-                                                Visibility="{x:Bind helpers:Bind.Visible(Note), Mode=OneWay}">
-                                                <Grid
-                                                    Width="12"
-                                                    Height="12"
-                                                    VerticalAlignment="Center">
-                                                    <FontIcon
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="10"
-                                                        Glyph="&#xE70B;"
-                                                        Foreground="{ThemeResource TextMutedBrush}" />
-                                                </Grid>
-                                                <TextBlock
-                                                    VerticalAlignment="Center"
                                                     Text="{x:Bind Note, Mode=OneWay}"
-                                                    FontSize="11"
+                                                    IsTextTrimmedChanged="CardText_IsTextTrimmedChanged"
+                                                    Visibility="{x:Bind helpers:Bind.Visible(Note), Mode=OneWay}"
+                                                    FontSize="12"
                                                     MaxLines="1"
                                                     TextTrimming="CharacterEllipsis"
-                                                    Foreground="{ThemeResource TextMutedBrush}" />
-                                            </StackPanel>
-                                            <TextBlock
-                                                Text="{x:Bind AppleTagsText, Mode=OneWay}"
-                                                Visibility="{x:Bind helpers:Bind.Visible(AppleTagsText), Mode=OneWay}"
-                                                FontSize="11"
-                                                FontWeight="SemiBold"
-                                                MaxLines="1"
-                                                TextTrimming="CharacterEllipsis"
-                                                Foreground="{ThemeResource AccentBrush}" />
-                                        </StackPanel>
-
-                                        <StackPanel
-                                            Grid.Column="3"
-                                            Grid.ColumnSpan="2"
-                                            Margin="0,6,0,0"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Top"
-                                            Orientation="Horizontal"
-                                            Spacing="2">
-                                            <Button
-                                                AutomationProperties.Name="展开或折叠子任务"
-                                                ToolTipService.ToolTip="展开或折叠子任务"
-                                                Height="26"
-                                                MinHeight="26"
-                                                Padding="4,0,6,0"
-                                                VerticalAlignment="Top"
-                                                Style="{StaticResource SubtaskToggleStyle}"
-                                                Click="AppleSubtaskChevron_Click"
-                                                Tag="SubtaskProgressAction"
-                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
-                                                <Grid MinWidth="32" ColumnSpacing="5">
-                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /></Grid.ColumnDefinitions>
+                                                    Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                <controls:WrapPanel
+                                                    HorizontalSpacing="10"
+                                                    VerticalSpacing="2"
+                                                    Visibility="{x:Bind helpers:Bind.MetadataVisible(DueText, AppleTagsText), Mode=OneWay}">
                                                     <TextBlock
-                                                        Tag="SubtaskProgressText"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="11"
-                                                        FontWeight="SemiBold"
-                                                        Foreground="{ThemeResource TextSecondaryBrush}"
-                                                        Text="{x:Bind SubtaskCountText, Mode=OneWay}" />
-                                                    <FontIcon
-                                                        Grid.Column="1"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="10"
-                                                        Foreground="{ThemeResource TextPrimaryBrush}"
-                                                        Glyph="{x:Bind SubtaskChevron, Mode=OneWay}" />
-                                                </Grid>
-                                            </Button>
-                                        </StackPanel>
+                                                        Text="{x:Bind DueText, Mode=OneWay}"
+                                                        Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}"
+                                                        FontSize="12"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}" />
+                                                    <TextBlock
+                                                        Text="{x:Bind AppleTagsText, Mode=OneWay}"
+                                                        IsTextTrimmedChanged="CardText_IsTextTrimmedChanged"
+                                                        Visibility="{x:Bind helpers:Bind.Visible(AppleTagsText), Mode=OneWay}"
+                                                        FontSize="12"
+                                                        MaxLines="1"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                </controls:WrapPanel>
+                                            </StackPanel>
+                                            <StackPanel
+                                                Grid.Column="2"
+                                                Margin="0,3,0,0"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top">
+                                                <Button
+                                                    AutomationProperties.Name="展开或折叠子任务"
+                                                    ToolTipService.ToolTip="展开或折叠子任务"
+                                                    Height="26"
+                                                    MinHeight="26"
+                                                    Padding="4,0,6,0"
+                                                    VerticalAlignment="Top"
+                                                    Style="{StaticResource SubtaskToggleStyle}"
+                                                    Click="AppleSubtaskChevron_Click"
+                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(HasSubtasks), Mode=OneWay}">
+                                                    <Grid MinWidth="32" ColumnSpacing="5">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /></Grid.ColumnDefinitions>
+                                                        <TextBlock
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="11"
+                                                            FontWeight="SemiBold"
+                                                            Foreground="{ThemeResource TextSecondaryBrush}"
+                                                            Text="{x:Bind SubtaskProgressText, Mode=OneWay}" />
+                                                        <FontIcon
+                                                            Grid.Column="1"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="10"
+                                                            Foreground="{ThemeResource TextPrimaryBrush}"
+                                                            Glyph="{x:Bind SubtaskChevron, Mode=OneWay}" />
+                                                    </Grid>
+                                                </Button>
+                                            </StackPanel>
 
-                                        <StackPanel
-                                            Grid.Row="1"
-                                            Grid.Column="2"
-                                            Grid.ColumnSpan="3"
-                                            Tag="SubtaskArea"
-                                            Margin="0,2,0,0"
-                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(CanExpandSubtasks, SubtasksExpanded), Mode=OneWay}">
-                                            <ItemsControl
-                                                ItemsSource="{x:Bind VisibleSubtasks, Mode=OneWay}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="models:SubtaskItem">
-                                                        <Grid
-                                                            MinHeight="22"
-                                                            Margin="0,1"
-                                                            Background="Transparent"
-                                                            CornerRadius="4"
-                                                            ColumnSpacing="4"
-                                                            CanDrag="True"
-                                                            AllowDrop="True"
-                                                            DragStarting="SubtaskRow_DragStarting"
-                                                            DragOver="SubtaskRow_DragOver"
-                                                            Drop="SubtaskRow_Drop"
-                                                            DropCompleted="SubtaskRow_DropCompleted">
-                                                            <Grid.ContextFlyout>
-                                                                <MenuFlyout Opening="SubtaskFlyout_Opening" Closed="SubtaskFlyout_Closed">
-                                                                    <MenuFlyoutItem Text="编辑…" Click="SubtaskEdit_Click" />
-                                                                    <MenuFlyoutSeparator />
-                                                                    <MenuFlyoutItem Text="删除子任务" Click="SubtaskDelete_Click" />
-                                                                </MenuFlyout>
-                                                            </Grid.ContextFlyout>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <CheckBox
-                                                                AutomationProperties.Name="子任务完成"
-                                                                Click="SubtaskCheck_Click"
-                                                                IsChecked="{x:Bind IsDone, Mode=OneWay}"
-                                                                Style="{StaticResource TodoCompletionCheckBoxStyle}"
-                                                                VerticalAlignment="Center" />
-                                                            <StackPanel
-                                                                Grid.Column="1"
-                                                                Spacing="2"
-                                                                VerticalAlignment="Center">
-                                                                <Grid
-                                                                    Background="Transparent"
-                                                                    DoubleTapped="SubtaskTitle_DoubleTapped">
-                                                                    <TextBlock
-                                                                        Tag="SubtaskTitleText"
-                                                                        HorizontalAlignment="Left"
-                                                                        VerticalAlignment="Center"
-                                                                        FontSize="12"
-                                                                        Text="{x:Bind Title, Mode=OneWay}"
-                                                                        TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}"
-                                                                        TextWrapping="Wrap"
-                                                                        Foreground="{x:Bind helpers:Bind.SubtaskBrush(IsDone), Mode=OneWay}" />
-                                                                </Grid>
+                                            <StackPanel
+                                                Grid.Row="1"
+                                                Grid.Column="1"
+                                                Grid.ColumnSpan="2"
+                                                Tag="SubtaskArea"
+                                                Margin="0,2,0,0"
+                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(CanExpandSubtasks, SubtasksExpanded), Mode=OneWay}">
+                                                <ItemsControl
+                                                    ItemsSource="{x:Bind VisibleSubtasks, Mode=OneWay}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="models:SubtaskItem">
+                                                            <Grid
+                                                                MinHeight="28"
+                                                                Margin="0,1"
+                                                                Background="Transparent"
+                                                                CornerRadius="4"
+                                                                ColumnSpacing="4"
+                                                                CanDrag="True"
+                                                                AllowDrop="True"
+                                                                DragStarting="SubtaskRow_DragStarting"
+                                                                DragOver="SubtaskRow_DragOver"
+                                                                Drop="SubtaskRow_Drop"
+                                                                DropCompleted="SubtaskRow_DropCompleted">
+                                                                <Grid.ContextFlyout>
+                                                                    <MenuFlyout Opening="SubtaskFlyout_Opening" Closed="SubtaskFlyout_Closed">
+                                                                        <MenuFlyoutItem Text="编辑…" Click="SubtaskEdit_Click" />
+                                                                        <MenuFlyoutSeparator />
+                                                                        <MenuFlyoutItem Text="删除子任务" Click="SubtaskDelete_Click" />
+                                                                    </MenuFlyout>
+                                                                </Grid.ContextFlyout>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <CheckBox
+                                                                    Width="26"
+                                                                    Height="28"
+                                                                    AutomationProperties.Name="子任务完成"
+                                                                    Click="SubtaskCheck_Click"
+                                                                    IsChecked="{x:Bind IsDone, Mode=OneWay}"
+                                                                    Style="{StaticResource TodoCompletionCheckBoxStyle}"
+                                                                    VerticalAlignment="Top" />
                                                                 <StackPanel
-                                                                    Orientation="Horizontal"
-                                                                    Spacing="4"
-                                                                    Visibility="{x:Bind helpers:Bind.Visible(Note), Mode=OneWay}">
-                                                                    <FontIcon
-                                                                        Glyph="&#xE70B;"
-                                                                        FontSize="8"
-                                                                        VerticalAlignment="Center"
-                                                                        Foreground="{ThemeResource TextMutedBrush}" />
+                                                                    Grid.Column="1"
+                                                                    Margin="0,4"
+                                                                    Spacing="2"
+                                                                    VerticalAlignment="Top">
+                                                                    <Grid Background="Transparent" DoubleTapped="SubtaskTitle_DoubleTapped">
+                                                                        <TextBlock
+                                                                            Tag="SubtaskTitleText"
+                                                                            FontSize="13"
+                                                                            LineHeight="20"
+                                                                            LineStackingStrategy="BlockLineHeight"
+                                                                            Text="{x:Bind Title, Mode=OneWay}"
+                                                                            TextDecorations="{x:Bind helpers:Bind.Deco(IsDone), Mode=OneWay}"
+                                                                            TextWrapping="Wrap"
+                                                                            Foreground="{x:Bind helpers:Bind.SubtaskBrush(IsDone), Mode=OneWay}" />
+                                                                    </Grid>
                                                                     <TextBlock
                                                                         Text="{x:Bind Note, Mode=OneWay}"
-                                                                        FontSize="10"
+                                                                        Visibility="{x:Bind helpers:Bind.Visible(Note), Mode=OneWay}"
+                                                                        FontSize="12"
                                                                         MaxLines="1"
                                                                         TextTrimming="CharacterEllipsis"
-                                                                        Loaded="SubtaskNote_Loaded"
-                                                                        IsTextTrimmedChanged="SubtaskNote_IsTextTrimmedChanged"
+                                                                        IsTextTrimmedChanged="CardText_IsTextTrimmedChanged"
                                                                         Foreground="{ThemeResource TextMutedBrush}" />
-                                                                </StackPanel>
                                                                     <TextBlock
                                                                         Text="{x:Bind AppleTagsText, Mode=OneWay}"
                                                                         Visibility="{x:Bind helpers:Bind.Visible(AppleTagsText), Mode=OneWay}"
-                                                                        FontSize="10"
-                                                                        FontWeight="SemiBold"
+                                                                        FontSize="12"
                                                                         MaxLines="1"
                                                                         TextTrimming="CharacterEllipsis"
-                                                                        Foreground="{ThemeResource AccentBrush}" />
-                                                            </StackPanel>
-                                                            <TextBlock
-                                                                Grid.Column="2"
-                                                                VerticalAlignment="Center"
-                                                                FontSize="10"
-                                                                Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}"
-                                                                Text="{x:Bind DueText, Mode=OneWay}"
-                                                                Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <Button
-                                                AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
-                                                Tag="CompletedSubtaskFoldBar"
-                                                Margin="1,1,0,0"
-                                                Padding="0,2,5,2"
-                                                HorizontalAlignment="Left"
-                                                Style="{StaticResource CompletedSubtaskLinkStyle}"
-                                                Click="CompletedSubtaskFoldBar_Click"
-                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowCompletedSubtaskFoldBar), Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                                    <TextBlock FontSize="11" Text="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}" />
-                                                    <FontIcon FontSize="9" Glyph="{x:Bind CompletedSubtaskFoldGlyph, Mode=OneWay}" />
-                                                </StackPanel>
-                                            </Button>
-
-                                            <Grid
-                                                MinHeight="22"
-                                                Margin="0,1"
-                                                ColumnSpacing="4"
-                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(SubtaskAddActive), Mode=OneWay}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <!--  前面的圈和已生效子任务一致，但草稿还不能勾选  -->
-                                                <CheckBox
-                                                    AutomationProperties.Name="子任务完成"
-                                                    IsChecked="False"
-                                                    IsEnabled="False"
-                                                    IsTabStop="False"
-                                                    Style="{StaticResource TodoCompletionCheckBoxStyle}"
-                                                    VerticalAlignment="Center" />
-                                                <TextBox
-                                                    Grid.Column="1"
-                                                    MinHeight="22"
-                                                    MaxHeight="96"
-                                                    Padding="0"
-                                                    AcceptsReturn="False"
-                                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                                    TextWrapping="Wrap"
-                                                    VerticalContentAlignment="Center"
-                                                    FontSize="12"
-                                                    Tag="SubtaskAddBox"
-                                                    GotFocus="SubtaskAddBox_GotFocus"
-                                                    KeyDown="SubtaskAddBox_KeyDown"
-                                                    LostFocus="SubtaskAddBox_LostFocus"
-                                                    TextCompositionStarted="AddTextBox_TextCompositionStarted"
-                                                    TextCompositionEnded="AddTextBox_TextCompositionEnded"
-                                                    Style="{StaticResource AddTextBoxStyle}" />
+                                                                        IsTextTrimmedChanged="CardText_IsTextTrimmedChanged"
+                                                                        Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                                </StackPanel>
+                                                                <TextBlock
+                                                                    Grid.Column="2"
+                                                                    Margin="0,4,0,0"
+                                                                    LineHeight="20"
+                                                                    LineStackingStrategy="BlockLineHeight"
+                                                                    VerticalAlignment="Top"
+                                                                    FontSize="11"
+                                                                    Foreground="{x:Bind helpers:Bind.DueBrush(IsOverdue), Mode=OneWay}"
+                                                                    Text="{x:Bind DueText, Mode=OneWay}"
+                                                                    Visibility="{x:Bind helpers:Bind.Visible(DueText), Mode=OneWay}" />
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                                 <Button
-                                                    Grid.Column="2"
-                                                    AutomationProperties.Name="保存子任务"
-                                                    Tag="SubtaskAddCheck"
-                                                    Width="28"
-                                                    Height="28"
-                                                    MinWidth="0"
-                                                    MinHeight="0"
-                                                    Padding="0"
-                                                    VerticalAlignment="Center"
-                                                    Style="{StaticResource LinkButtonStyle}"
-                                                    Click="SubtaskAddCheck_Click">
-                                                    <FontIcon
-                                                        Glyph="&#xE73E;"
-                                                        FontSize="14"
-                                                        Foreground="{ThemeResource AccentBrush}" />
+                                                    AutomationProperties.Name="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}"
+                                                    Tag="CompletedSubtaskFoldBar"
+                                                    Margin="1,1,0,0"
+                                                    Padding="0,2,5,2"
+                                                    HorizontalAlignment="Left"
+                                                    Style="{StaticResource CompletedSubtaskLinkStyle}"
+                                                    Click="CompletedSubtaskFoldBar_Click"
+                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowCompletedSubtaskFoldBar), Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                                        <TextBlock FontSize="11" Text="{x:Bind CompletedSubtaskFoldText, Mode=OneWay}" />
+                                                        <FontIcon FontSize="9" Glyph="{x:Bind CompletedSubtaskFoldGlyph, Mode=OneWay}" />
+                                                    </StackPanel>
                                                 </Button>
-                                            </Grid>
-                                        </StackPanel>
 
-                                    </Grid>
+                                                <Grid
+                                                    MinHeight="22"
+                                                    Margin="0,1"
+                                                    ColumnSpacing="4"
+                                                    Visibility="{x:Bind helpers:Bind.VisibleWhen(SubtaskAddActive), Mode=OneWay}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <!--  前面的圈和已生效子任务一致，但草稿还不能勾选  -->
+                                                    <CheckBox
+                                                        AutomationProperties.Name="子任务完成"
+                                                        Width="26"
+                                                        IsChecked="False"
+                                                        IsEnabled="False"
+                                                        IsTabStop="False"
+                                                        Style="{StaticResource TodoCompletionCheckBoxStyle}"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBox
+                                                        Grid.Column="1"
+                                                        MinHeight="22"
+                                                        MaxHeight="96"
+                                                        Padding="0"
+                                                        AcceptsReturn="False"
+                                                        ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                                        TextWrapping="Wrap"
+                                                        VerticalContentAlignment="Center"
+                                                        FontSize="12"
+                                                        Tag="SubtaskAddBox"
+                                                        PlaceholderText="添加子任务"
+                                                        AutomationProperties.Name="子任务标题"
+                                                        GotFocus="SubtaskAddBox_GotFocus"
+                                                        KeyDown="SubtaskAddBox_KeyDown"
+                                                        LostFocus="SubtaskAddBox_LostFocus"
+                                                        TextCompositionStarted="AddTextBox_TextCompositionStarted"
+                                                        TextCompositionEnded="AddTextBox_TextCompositionEnded"
+                                                        Style="{StaticResource AddTextBoxStyle}" />
+                                                    <Button
+                                                        Grid.Column="2"
+                                                        AutomationProperties.Name="保存子任务"
+                                                        Tag="SubtaskAddCheck"
+                                                        Width="28"
+                                                        Height="28"
+                                                        MinWidth="0"
+                                                        MinHeight="0"
+                                                        Padding="0"
+                                                        VerticalAlignment="Center"
+                                                        Style="{StaticResource LinkButtonStyle}"
+                                                        Click="SubtaskAddCheck_Click">
+                                                        <FontIcon
+                                                            Glyph="&#xE73E;"
+                                                            FontSize="14"
+                                                            Foreground="{ThemeResource AccentBrush}" />
+                                                    </Button>
+                                                </Grid>
+                                            </StackPanel>
+
+                                        </Grid>
                                     </Border>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
 
-                    <!--  空状态：真的没待办 / 搜不到 / 筛不出来，分别给对应的出口  -->
-                    <StackPanel
-                        Margin="0,-24,0,0"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Spacing="6"
-                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.IsEmpty), Mode=OneWay}">
-                        <FontIcon
-                            Glyph="&#xE73E;"
-                            FontSize="28"
+                        <StackPanel
+                            Margin="12,0,12,44"
                             HorizontalAlignment="Center"
-                            Foreground="{ThemeResource TextMutedBrush}"
-                            Opacity="0.6" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}"
-                            FontSize="14"
-                            FontWeight="SemiBold"
-                            HorizontalAlignment="Center"
-                            Foreground="{ThemeResource TextSecondaryBrush}" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.EmptyDescription, Mode=OneWay}"
-                            FontSize="12"
-                            MaxWidth="320"
-                            TextAlignment="Center"
-                            TextWrapping="Wrap"
-                            HorizontalAlignment="Center"
-                            Foreground="{ThemeResource TextMutedBrush}" />
-                        <Button
-                            x:Name="EmptyActionButton"
-                            Margin="0,4,0,0"
-                            HorizontalAlignment="Center"
-                            AutomationProperties.Name="空列表操作"
-                            Click="EmptyAction_Click"
-                            Content="{x:Bind ViewModel.EmptyActionText, Mode=OneWay}"
-                            Style="{StaticResource LinkButtonStyle}"
-                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.ShowEmptyAction), Mode=OneWay}" />
-                    </StackPanel>
-                    </Grid>
-                    <Button
-                        x:Name="FloatingAddButton"
-                        Grid.Row="1"
-                        Margin="0,0,18,18"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.Name="添加任务"
-                        Click="CloudTabAddButton_Click"
-                        IsEnabled="{x:Bind helpers:Bind.Not(ViewModel.TabComposerActive), Mode=OneWay}"
-                        Background="{x:Bind helpers:Bind.CloudListOrAccentBrush(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                        Style="{StaticResource FloatingAddButtonStyle}"
-                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.TabbedListMode, ViewModel.ShowFloatingAdd), Mode=OneWay}">
-                        <Grid
-                            Width="18"
-                            Height="18"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center">
-                            <Border
-                                Width="18"
-                                Height="3"
+                            VerticalAlignment="Center"
+                            Spacing="6"
+                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.IsEmpty), Mode=OneWay}">
+                            <TextBlock
+                                Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}"
+                                FontSize="14"
                                 HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                                CornerRadius="1.5" />
-                            <Border
-                                Width="3"
-                                Height="18"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                                CornerRadius="1.5" />
-                        </Grid>
-                    </Button>
-                    <Border
-                        x:Name="TabAddCard"
-                        Grid.Row="1"
-                        Width="42"
-                        Height="42"
-                        Margin="0,0,18,18"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Bottom"
-                        Tag="TabAddCard"
-                        UseLayoutRounding="True"
-                        Background="{ThemeResource AccentBrush}"
-                        BorderThickness="0"
-                        CornerRadius="21"
-                        Visibility="Collapsed">
-                        <Grid>
-                            <Border
-                                x:Name="TabAddContent"
-                                Padding="14,0,46,0"
-                                IsHitTestVisible="False"
-                                Opacity="0">
-                                <TextBox
-                                    x:Name="TabAddBox"
-                                    MinHeight="32"
-                                    MaxHeight="96"
-                                    AcceptsReturn="False"
-                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                    TextWrapping="Wrap"
-                                    VerticalContentAlignment="Center"
-                                    FontSize="13"
-                                    Tag="TabAddBox"
-                                    GotFocus="TabAddBox_GotFocus"
-                                    KeyDown="TabAddBox_KeyDown"
-                                    LostFocus="TabAddBox_LostFocus"
-                                    TextCompositionStarted="AddTextBox_TextCompositionStarted"
-                                    TextCompositionEnded="AddTextBox_TextCompositionEnded"
-                                    Style="{StaticResource AddTextBoxStyle}" />
-                            </Border>
+                                Foreground="{ThemeResource TextSecondaryBrush}" />
                             <Button
-                                x:Name="TabAddSaveButton"
-                                Margin="0,0,4,0"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="保存任务"
-                                Tag="TabAddCheck"
-                                Width="34"
-                                Height="34"
-                                MinWidth="34"
-                                MinHeight="34"
-                                Background="{x:Bind helpers:Bind.CloudListOrAccentBrush(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                                Style="{StaticResource FloatingAddButtonStyle}"
-                                Click="TabAddCheck_Click">
-                                <Grid Width="18" Height="18">
-                                    <FontIcon
-                                        x:Name="TabAddCheckGlyph"
-                                        Glyph="&#xE73E;"
-                                        FontSize="14"
-                                        Opacity="0"
-                                        Foreground="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" />
+                                x:Name="EmptyActionButton"
+                                HorizontalAlignment="Center"
+                                Click="EmptyAction_Click"
+                                Content="{x:Bind ViewModel.EmptyActionText, Mode=OneWay}"
+                                Style="{StaticResource LinkButtonStyle}"
+                                Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.ShowEmptyAction), Mode=OneWay}" />
+                        </StackPanel>
+                    </Grid>
+                    <Grid
+                        x:Name="ComposerHost"
+                        Grid.Row="2"
+                        Tag="TabAddCard"
+                        Height="42"
+                        Margin="18,0,18,18"
+                        VerticalAlignment="Bottom"
+                        SizeChanged="ComposerHost_SizeChanged"
+                        LostFocus="TabComposer_LostFocus"
+                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.ShowFloatingAdd), Mode=OneWay}">
+                        <Border
+                            x:Name="TabAddCard"
+                            HorizontalAlignment="Right"
+                            Padding="16,0,48,0"
+                            CornerRadius="21"
+                            Visibility="Collapsed">
+                            <TextBox
+                                x:Name="TabAddBox"
+                                FontSize="14"
+                                AutomationProperties.Name="任务标题"
+                                PlaceholderText="添加任务"
+                                VerticalContentAlignment="Center"
+                                TextWrapping="NoWrap"
+                                ScrollViewer.HorizontalScrollMode="Enabled"
+                                ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                                ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                KeyDown="TabAddBox_KeyDown"
+                                TextCompositionStarted="AddTextBox_TextCompositionStarted"
+                                TextCompositionEnded="AddTextBox_TextCompositionEnded"
+                                Style="{StaticResource AddTextBoxStyle}" />
+                        </Border>
+                        <Button
+                            x:Name="FloatingAddButton"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="添加任务"
+                            ToolTipService.ToolTip="添加任务 (Ctrl+N)"
+                            Click="CloudTabAddButton_Click"
+                            Background="{x:Bind helpers:Bind.CloudListOrAccentBrush(ViewModel.SelectedCloudListColor), Mode=OneWay}"
+                            Foreground="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}"
+                            Style="{StaticResource FloatingAddButtonStyle}">
+                            <Grid Width="20" Height="20" IsHitTestVisible="False">
+                                <Grid x:Name="TabAddPlus">
+                                    <Border Width="18" Height="2.5" Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" CornerRadius="1.25" />
+                                    <Border Width="2.5" Height="18" Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" CornerRadius="1.25" />
                                 </Grid>
-                            </Button>
-                            <Grid
-                                x:Name="TabAddPlus"
-                                Width="42"
-                                Height="42"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center"
-                                IsHitTestVisible="False">
-                                <Border
-                                    Width="18"
-                                    Height="3"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                                    CornerRadius="1.5" />
-                                <Border
-                                    Width="3"
-                                    Height="18"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Background="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}"
-                                    CornerRadius="1.5" />
+                                <FontIcon x:Name="TabAddCheckGlyph" Foreground="{x:Bind helpers:Bind.CloudListForeground(ViewModel.SelectedCloudListColor), Mode=OneWay}" Glyph="&#xE73E;" FontSize="17" Opacity="0" />
                             </Grid>
-                        </Grid>
-                    </Border>
+                        </Button>
                     </Grid>
                 </Grid>
 
-                <!--  底栏：展开子任务 / 顺延逾期 / 清除已完成  -->
-                <Grid Grid.Row="6" Padding="14,2,10,10">
+                <Grid Grid.Row="3" x:Name="ListActions" Padding="14,2,12,10" Visibility="Collapsed">
+                    <Button
+                        x:Name="ClearFilterButton"
+                        HorizontalAlignment="Left"
+                        Click="ClearFilter_Click"
+                        Style="{StaticResource SmartChipStyle}"
+                        Background="{ThemeResource SegmentSelectedBrush}"
+                        AutomationProperties.Name="清除筛选"
+                        ToolTipService.ToolTip="清除筛选"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock x:Name="CurrentFilterText" FontSize="12" VerticalAlignment="Center" />
+                            <FontIcon Glyph="&#xE711;" FontSize="9" />
+                        </StackPanel>
+                    </Button>
                     <Button
                         x:Name="PostponeOverdueButton"
-                        AutomationProperties.Name="全部顺延到今天"
+                        AutomationProperties.Name="将当前显示的逾期事项顺延到今天"
                         HorizontalAlignment="Right"
                         Click="PostponeOverdue_Click"
-                        Content="全部顺延到今天"
+                        Content="顺延到今天"
                         Visibility="Collapsed"
                         Style="{StaticResource LinkButtonStyle}" />
                     <Button
@@ -1231,7 +828,7 @@
                         HorizontalAlignment="Right"
                         Click="ClearCompleted_Click"
                         Content="清除已完成"
-                        IsEnabled="{x:Bind ViewModel.HasCompleted, Mode=OneWay}"
+                        Visibility="Collapsed"
                         Style="{StaticResource LinkButtonStyle}" />
                 </Grid>
             </Grid>
@@ -1240,7 +837,6 @@
         <!--  多选批量操作栏（Ctrl / Shift 点击待办卡片进入）  -->
         <Border
             x:Name="BatchBar"
-            Grid.RowSpan="7"
             Margin="12,0,12,10"
             Padding="12,6,8,6"
             VerticalAlignment="Bottom"
@@ -1296,9 +892,8 @@
         <!--  删除/清空后的撤销条堆栈，底部居中一小条；最多同时显示 3 条，各自独立 6 秒倒计时  -->
         <StackPanel
             x:Name="UndoStack"
-            Grid.RowSpan="7"
             MaxWidth="380"
-            Margin="12,0,12,10"
+            Margin="12,0,12,74"
             HorizontalAlignment="Center"
             VerticalAlignment="Bottom"
             Spacing="6" />
@@ -1310,12 +905,8 @@
             VerticalAlignment="Top"
             Background="Transparent" />
 
-        <Canvas
-            x:Name="TabComposerFxOverlay"
-            Grid.RowSpan="7"
-            IsHitTestVisible="False" />
-
         <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="CancelSelection_Invoked" />
             <KeyboardAccelerator
                 Key="N"
                 Invoked="NewTodoAccelerator_Invoked"

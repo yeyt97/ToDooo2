@@ -207,9 +207,7 @@ public sealed partial class CalendarWindow : UserControl
             RefreshCalendarSourcesAsync();
         }
 
-        RefreshTheme();
-
-        if (_calendarSync is not null)
+        if (_calendarSync?.IsConfigured == true)
         {
             DispatcherQueue.TryEnqueue(() => _ = SyncAndRefreshAsync());
         }
@@ -233,7 +231,7 @@ public sealed partial class CalendarWindow : UserControl
         // 旋转的是一个固定 16×16 的宿主，圆心恒为几何中心，避免首次布局未完成时绕左上角乱甩。
         var visual = ElementCompositionPreview.GetElementVisual(SyncSpinnerHost);
         SyncButton.IsEnabled = !spinning;
-        if (!spinning)
+        if (!spinning || !Motion.Enabled)
         {
             visual.StopAnimation("RotationAngleInDegrees");
             visual.RotationAngleInDegrees = 0f;
@@ -1262,38 +1260,6 @@ public sealed partial class CalendarWindow : UserControl
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NextNavButton, nextName);
     }
 
-    public void EnsureRefreshed()
-    {
-        if (Root.ActualWidth <= 0 || Root.ActualHeight <= 0)
-        {
-            Refresh();
-            return;
-        }
-
-        var widthChanged = Math.Abs(Root.ActualWidth - _lastLayoutWidth) >= 4;
-        var heightChanged = Math.Abs(Root.ActualHeight - _lastLayoutHeight) >= 4;
-        if (!widthChanged && !heightChanged)
-        {
-            return;
-        }
-
-        if (!heightChanged)
-        {
-            // 只是宽度变了（抽屉开合）：格子随宽度自动重排，不必整块重建，避免白闪。
-            _lastLayoutWidth = Root.ActualWidth;
-            ApplyResponsiveMetrics(GetUiScale());
-            return;
-        }
-
-        Refresh();
-    }
-
-    public void ResetLayoutCache()
-    {
-        _lastLayoutWidth = 0;
-        _lastLayoutHeight = 0;
-    }
-
     private bool _refreshQueued;
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -1388,6 +1354,7 @@ public sealed partial class CalendarWindow : UserControl
         RefreshTodoListFiltersMenu();
         if (Root.ActualWidth > 0 && Root.ActualHeight > 0)
         {
+            _settleTimer?.Stop();
             _lastLayoutWidth = Root.ActualWidth;
             _lastLayoutHeight = Root.ActualHeight;
         }
@@ -2233,55 +2200,43 @@ public sealed partial class CalendarWindow : UserControl
         var color = ParseCalendarColor(evt.Color);
         var padY = Math.Round((showCalendarIcon ? 6 : 5.5) * scale);
 
-        // 侧栏行与待办行共用 20px 图标位 + 8px 间距 + 3px 色条，标题左缘才能严格对齐。
-        var spacing = showCalendarIcon ? 8 : Math.Round(8 * scale);
-        var grid = new Grid { ColumnSpacing = spacing };
-        if (showCalendarIcon)
-        {
-            // 图标位与待办圆圈同宽（20px），保证两类条目的标题左缘对齐。
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        }
-
+        var grid = new Grid { ColumnSpacing = showCalendarIcon ? 8 : Math.Round(8 * scale) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var column = 0;
         if (showCalendarIcon)
         {
             grid.Children.Add(new FontIcon
             {
                 Glyph = "\uE787",
-                FontSize = Math.Round(12 * scale * CalendarFontFactor(), 1),
+                FontSize = Math.Round(13 * scale * CalendarFontFactor(), 1),
                 Width = 20,
-                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = new SolidColorBrush(color),
             });
-            column = 1;
         }
-
-        var bar = new Border
+        else
         {
-            Width = showCalendarIcon ? 3 : Math.Max(3, Math.Round(3 * scale)),
-            CornerRadius = new CornerRadius(1.5),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = new SolidColorBrush(color),
-        };
-        Grid.SetColumn(bar, column);
-        grid.Children.Add(bar);
+            grid.Children.Add(new Border
+            {
+                Width = Math.Max(3, Math.Round(3 * scale)),
+                CornerRadius = new CornerRadius(1.5),
+                Background = new SolidColorBrush(color),
+            });
+        }
 
         var title = new TextBlock
         {
             Text = evt.Summary,
-            FontSize = Math.Round((showCalendarIcon ? 12 : 11.5) * scale * CalendarFontFactor(), 1),
+            FontSize = Math.Round((showCalendarIcon ? 13 : 11.5) * scale * CalendarFontFactor(), 1),
             MaxLines = 1,
-            TextTrimming = TextTrimming.Clip,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"],
         };
         EnableTitleDoubleClick(title, () => EditEventAsync(evt));
-        Grid.SetColumn(title, column + 1);
+        Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
         // 时间放右侧，与待办行的 HH:mm 列对齐。
@@ -2292,7 +2247,7 @@ public sealed partial class CalendarWindow : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
         };
-        Grid.SetColumn(time, column + 2);
+        Grid.SetColumn(time, 2);
         grid.Children.Add(time);
 
         var card = new Border
@@ -2323,7 +2278,8 @@ public sealed partial class CalendarWindow : UserControl
     }
 
     private UIElement BuildDayEntryCard(CalendarEntry entry, double scale, bool compact = false)
-    {        var padY = Math.Round((compact ? 5.5 : 8) * scale);
+    {
+        var padY = Math.Round((compact ? 5.5 : 8) * scale);
         var padX = compact ? 8 : 10;
         var row = new Grid
         {
@@ -2353,7 +2309,6 @@ public sealed partial class CalendarWindow : UserControl
 
         var content = new Grid { ColumnSpacing = 8 };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -2394,18 +2349,6 @@ public sealed partial class CalendarWindow : UserControl
             }
         };
         content.Children.Add(check);
-
-        // 竖线：与日程行的色条同一列、同一宽度，文字左缘才能对齐。
-        var bar = new Border
-        {
-            Width = 3,
-            CornerRadius = new CornerRadius(1.5),
-            VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Background = ListMarkerBrush(entry),
-        };
-        Grid.SetColumn(bar, 1);
-        content.Children.Add(bar);
 
         var textStack = new StackPanel
         {
@@ -2452,7 +2395,7 @@ public sealed partial class CalendarWindow : UserControl
             });
         }
 
-        Grid.SetColumn(textStack, 2);
+        Grid.SetColumn(textStack, 1);
         content.Children.Add(textStack);
 
         var time = new TextBlock
@@ -2462,7 +2405,7 @@ public sealed partial class CalendarWindow : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources[entry.IsOverdue ? "OverdueBrush" : "TextMutedBrush"],
         };
-        Grid.SetColumn(time, 3);
+        Grid.SetColumn(time, 2);
         content.Children.Add(time);
 
         row.Children.Add(content);
@@ -3303,13 +3246,11 @@ public sealed partial class CalendarWindow : UserControl
 
         // 圆点宽度固定取跨日色条槽位，保证三类条目的正文左缘一致。
         var dotSize = Math.Max(6, Math.Round(GridEventStripeWidth * scale) + 4);
-        grid.Children.Add(new Border
+        grid.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
         {
             Width = dotSize,
             Height = dotSize,
-            CornerRadius = new CornerRadius(dotSize / 2),
-            BorderThickness = new Thickness(0),
-            Background = ListMarkerBrush(entry),
+            Fill = ListMarkerBrush(entry),
             VerticalAlignment = VerticalAlignment.Center,
             RenderTransform = new TranslateTransform { Y = 1 },
         });
@@ -3496,38 +3437,9 @@ public sealed partial class CalendarWindow : UserControl
     private static void ApplyListAccent(CheckBox check, CalendarEntry entry)
     {
         var brush = ListMarkerBrush(entry);
-        check.Loaded += (_, _) =>
-        {
-            if (FindTemplatePart(check, "Box") is Border box)
-            {
-                box.BorderBrush = brush;
-            }
-
-            if (FindTemplatePart(check, "Fill") is Border fill)
-            {
-                fill.Background = brush;
-            }
-        };
-    }
-
-    private static FrameworkElement? FindTemplatePart(DependencyObject root, string name)
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var index = 0; index < count; index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is FrameworkElement element && element.Name == name)
-            {
-                return element;
-            }
-
-            if (FindTemplatePart(child, name) is { } found)
-            {
-                return found;
-            }
-        }
-
-        return null;
+        check.BorderBrush = brush;
+        check.Background = brush;
+        check.Foreground = Helpers.Bind.CloudListForeground(entry.ListColor);
     }
 
     /// <summary>某天覆盖到的日程（跨日与全天按区间判断）。</summary>
@@ -4235,21 +4147,7 @@ public sealed partial class CalendarWindow : UserControl
                 ? drawerWidth
                 : Math.Round(Math.Clamp(fallbackTotal * 0.31, 210, 380)) + 10;
 
-            var ease = compositor.CreateCubicBezierEasingFunction(
-                new Vector2(0.4f, 0f),
-                new Vector2(1f, 1f));
-            var slideAnim = compositor.CreateVector3KeyFrameAnimation();
-            slideAnim.Duration = TimeSpan.FromMilliseconds(140);
-            slideAnim.InsertKeyFrame(0f, Vector3.Zero);
-            slideAnim.InsertKeyFrame(1f, new Vector3(-36f, 0f, 0f), ease);
-
-            var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
-            fadeAnim.Duration = TimeSpan.FromMilliseconds(120);
-            fadeAnim.InsertKeyFrame(0f, 1f);
-            fadeAnim.InsertKeyFrame(1f, 0f, ease);
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            void FinishCollapse()
             {
                 if (!_rightPanelCollapsed)
                 {
@@ -4262,7 +4160,29 @@ public sealed partial class CalendarWindow : UserControl
                 drawerVisual.Properties.InsertVector3("Translation", Vector3.Zero);
                 drawerVisual.Opacity = 1f;
                 RightPanelCollapsedChanged?.Invoke(this, true);
-            });
+            }
+
+            if (!Motion.Enabled)
+            {
+                FinishCollapse();
+                return;
+            }
+
+            var ease = compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.4f, 0f),
+                new Vector2(1f, 1f));
+            var slideAnim = compositor.CreateVector3KeyFrameAnimation();
+            slideAnim.Duration = TimeSpan.FromMilliseconds(140);
+            slideAnim.InsertKeyFrame(0f, Vector3.Zero);
+            slideAnim.InsertKeyFrame(1f, new Vector3(-12f, 0f, 0f), ease);
+
+            var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
+            fadeAnim.Duration = TimeSpan.FromMilliseconds(120);
+            fadeAnim.InsertKeyFrame(0f, 1f);
+            fadeAnim.InsertKeyFrame(1f, 0f, ease);
+
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(FinishCollapse);
 
             drawerVisual.StartAnimation("Translation", slideAnim);
             drawerVisual.StartAnimation("Opacity", fadeAnim);
@@ -4270,9 +4190,6 @@ public sealed partial class CalendarWindow : UserControl
             return;
         }
 
-        drawerVisual.Opacity = 0f;
-        var startOffset = new Vector3(-36f, 0f, 0f);
-        drawerVisual.Properties.InsertVector3("Translation", startOffset);
         RightDrawerHost.Visibility = Visibility.Visible;
         ApplyDrawerColumnWidths(_savedDrawerLogicalWidth);
         RightPanelCollapsedChanged?.Invoke(this, false);
@@ -4280,21 +4197,7 @@ public sealed partial class CalendarWindow : UserControl
         // 展开时只需保证右栏有内容，不必重建整块月历（那会白闪一下）。
         ShowDetailsForSelected();
 
-        var openEase = compositor.CreateCubicBezierEasingFunction(
-            new Vector2(0.16f, 1f),
-            new Vector2(0.3f, 1f));
-        var openSlide = compositor.CreateVector3KeyFrameAnimation();
-        openSlide.Duration = TimeSpan.FromMilliseconds(180);
-        openSlide.InsertKeyFrame(0f, startOffset);
-        openSlide.InsertKeyFrame(1f, Vector3.Zero, openEase);
-
-        var openFade = compositor.CreateScalarKeyFrameAnimation();
-        openFade.Duration = TimeSpan.FromMilliseconds(150);
-        openFade.InsertKeyFrame(0f, 0f);
-        openFade.InsertKeyFrame(1f, 1f, openEase);
-
-        drawerVisual.StartAnimation("Translation", openSlide);
-        drawerVisual.StartAnimation("Opacity", openFade);
+        Motion.Enter(RightPanelGrid, horizontal: -12);
     }
 
     private void HeaderBar_PointerPressed(object sender, PointerRoutedEventArgs e)

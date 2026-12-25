@@ -291,9 +291,12 @@ internal sealed class AppleTodoRepository(ICloudRemindersService service) : Todo
             await RefreshBaselineAsync(token).ConfigureAwait(false);
         }
     }
-    public override void ClearCompleted()
+    public override void DeleteCompleted(IReadOnlySet<long> ids)
     {
-        foreach (var item in GetAll().Where(x => x.IsDone)) Remove(item.Id);
+        foreach (var item in GetAll().Where(item => item.IsDone && ids.Contains(item.Id)))
+        {
+            Remove(item.Id);
+        }
         RefreshBaseline();
     }
 

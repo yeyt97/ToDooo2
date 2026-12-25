@@ -18,13 +18,19 @@ public static class Bind
 
     public static Brush TitleBrush(bool done) => done ? Palette("TextMutedBrush") : Palette("TextPrimaryBrush");
 
+    public static Brush SelectionStroke(bool selected) =>
+        Palette(selected ? "AccentBrush" : "ItemCardStrokeBrush");
+
+    public static Visibility MetadataVisible(string due, string tags) =>
+        VisibleWhen(due.Length > 0 || tags.Length > 0);
+
     public static Brush TabBackground(bool selected) =>
         selected ? Palette("SegmentSelectedBrush") : TransparentBrush;
 
     public static Brush TabForeground(bool selected) =>
         selected ? Palette("TextPrimaryBrush") : Palette("TextSecondaryBrush");
 
-    public static Brush DueBrush(bool overdue) => overdue ? Palette("OverdueBrush") : Palette("TextMutedBrush");
+    public static Brush DueBrush(bool overdue) => overdue ? Palette("OverdueBrush") : Palette("TextSecondaryBrush");
 
     public static Visibility Visible(string? text) =>
         string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;

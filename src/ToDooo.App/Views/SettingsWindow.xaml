@@ -12,25 +12,25 @@
         KeyboardAcceleratorPlacementMode="Hidden">
         <controls:CursorGrid.Resources>
             <Style x:Key="LabelText" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontSize" Value="14" />
                 <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
             <Style x:Key="HintText" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="Foreground" Value="{ThemeResource TextMutedBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
             <Style x:Key="SectionTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="24" />
+                <Setter Property="FontSize" Value="22" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
             </Style>
 
             <!--  每个设置项一张大卡片，参照 Twinkle Tray 的行式布局  -->
             <Style x:Key="SettingCard" TargetType="Border">
-                <Setter Property="Margin" Value="0,0,0,10" />
-                <Setter Property="Padding" Value="18,14,18,14" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+                <Setter Property="Padding" Value="16,12" />
                 <Setter Property="Background" Value="{ThemeResource ItemCardBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource ItemCardStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
@@ -40,7 +40,7 @@
             <!--  侧栏导航项：底色/文字色由代码按选中状态直接设置，模板只留容器  -->
             <Style x:Key="NavItemStyle" TargetType="RadioButton">
                 <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="42" />
+                <Setter Property="MinHeight" Value="40" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -49,14 +49,34 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RadioButton">
-                            <Border
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="8">
+                            <Grid Background="{TemplateBinding Background}" CornerRadius="8">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Background" Value="{ThemeResource HoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Background" Value="{ThemeResource PressedBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border x:Name="Hover" Background="Transparent" CornerRadius="8">
+                                    <Border.BackgroundTransition>
+                                        <BrushTransition Duration="0:0:0.1" />
+                                    </Border.BackgroundTransition>
+                                </Border>
                                 <ContentPresenter
                                     Padding="10,0"
                                     HorizontalContentAlignment="Stretch"
-                                    VerticalContentAlignment="Center" />
-                            </Border>
+                                    VerticalContentAlignment="Center"
+                                    Content="{TemplateBinding Content}" />
+                            </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -87,7 +107,7 @@
                 FontSize="13"
                 FontWeight="SemiBold"
                 Foreground="{ThemeResource TextSecondaryBrush}"
-                Text="ToDooo 设置" />
+                Text="ToDooo2 设置" />
             <Button
                 HorizontalAlignment="Right"
                 VerticalAlignment="Center"
@@ -342,10 +362,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="主题" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="跟随系统或固定深浅色。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="主题" />
                                 <ComboBox
                                     x:Name="ThemeBox"
                                     Grid.Column="1"
@@ -393,10 +410,7 @@
                         <!--  底色：直接给色块预览，比只写颜色名直观  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="底色" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="磨砂背景着色，深浅主题各有对应。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="背景色" />
                                 <controls:WrapPanel
                                     x:Name="TintSwatchPanel"
                                     HorizontalSpacing="8"
@@ -408,10 +422,7 @@
                         <!--  主题色：跟随系统或自定义强调色  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="主题色" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="界面强调色，可跟随系统或自定义。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="强调色" />
                                 <controls:WrapPanel
                                     x:Name="AccentSwatchPanel"
                                     HorizontalSpacing="8"
@@ -438,8 +449,8 @@
                                         MinWidth="0"
                                         VerticalAlignment="Center"
                                         AutomationProperties.Name="鼠标移开时变淡"
-                                        OffContent="关闭"
-                                        OnContent="启用"
+                                        OffContent=""
+                                        OnContent=""
                                         Toggled="AutoHideToggle_Toggled" />
                                 </Grid>
                                 <!--  开关打开后才出现延迟设置  -->
@@ -556,7 +567,7 @@
                                     <TextBlock
                                         VerticalAlignment="Center"
                                         Style="{StaticResource HintText}"
-                                        Text="提醒事项和日历共用这个 iCloud 账号，自动双向同步。" />
+                                        Text="提醒事项和日历共用此 iCloud 账号。" />
                                     <Button
                                         x:Name="SwitchAccountButton"
                                         Grid.Column="1"
@@ -582,13 +593,13 @@
                                     <TextBlock Style="{StaticResource LabelText}" Text="启动页" />
                                     <TextBlock
                                         Style="{StaticResource HintText}"
-                                        Text="重新打开欢迎、外观和 iCloud 设置向导。" />
+                                        Text="重新设置外观和 iCloud 账号。" />
                                 </StackPanel>
                                 <Button
                                     Grid.Column="1"
                                     VerticalAlignment="Center"
                                     Click="OpenOnboarding_Click"
-                                    Content="打开启动页" />
+                                    Content="打开向导" />
                             </Grid>
                         </Border>
 
@@ -605,8 +616,8 @@
                                     Grid.Column="1"
                                     MinWidth="0"
                                     VerticalAlignment="Center"
-                                    OffContent="关闭"
-                                    OnContent="启用"
+                                    OffContent=""
+                                    OnContent=""
                                     Toggled="StartupToggle_Toggled" />
                             </Grid>
                         </Border>
@@ -671,10 +682,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="3">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="删除方式" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="删除待办、日程或倒数日时的处理方式。" />
-                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource LabelText}" Text="删除方式" />
                                     <ComboBox
                                         x:Name="DeleteModeBox"
                                         Grid.Column="1"
@@ -726,10 +734,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="默认视图" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="启动后主窗口默认停在哪一栏。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="启动时显示" />
                                 <ComboBox
                                     x:Name="DefaultTabBox"
                                     Grid.Column="1"
@@ -749,7 +754,7 @@
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="6">
                                 <TextBlock Style="{StaticResource LabelText}" Text="提醒列表" />
-                                <TextBlock Style="{StaticResource HintText}" Text="勾选要在主窗口显示的列表；右侧可重命名、改色或删除。隐藏列表不会删除任务，删除列表会连同其中的提醒事项一起从 iCloud 删除。" />
+                                <TextBlock Style="{StaticResource HintText}" Text="勾选要显示的列表。删除列表会同时删除 iCloud 中的提醒事项。" />
                                 <StackPanel
                                     x:Name="TodoListOptions"
                                     Margin="0,4,0,0"
@@ -792,18 +797,15 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="自动折叠已完成子任务" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="开启后，只要有已完成子任务，就自动折叠到列表顶部。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="自动折叠已完成子任务" />
                                 <ToggleSwitch
                                     x:Name="AutoFoldSubtasksToggle"
                                     Grid.Column="1"
                                     MinWidth="0"
                                     VerticalAlignment="Center"
                                     AutomationProperties.Name="自动折叠已完成子任务"
-                                    OffContent="关闭"
-                                    OnContent="开启"
+                                    OffContent=""
+                                    OnContent=""
                                     Toggled="AutoFoldSubtasksToggle_Toggled" />
                             </Grid>
                         </Border>
@@ -816,7 +818,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="3">
                                     <TextBlock Style="{StaticResource LabelText}" Text="询问是否完成主任务" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="勾完最后一条子任务时，弹窗询问是否同时完成主任务。" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="完成最后一条子任务时询问。" />
                                 </StackPanel>
                                 <ToggleSwitch
                                     x:Name="PromptCompleteParentToggle"
@@ -824,8 +826,8 @@
                                     MinWidth="0"
                                     VerticalAlignment="Center"
                                     AutomationProperties.Name="询问是否完成主任务"
-                                    OffContent="关闭"
-                                    OnContent="开启"
+                                    OffContent=""
+                                    OnContent=""
                                     Toggled="PromptCompleteParentToggle_Toggled" />
                             </Grid>
                         </Border>
@@ -836,10 +838,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="提前提醒" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="到点前多久弹出系统通知。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="提前提醒" />
                                 <ComboBox
                                     x:Name="LeadBox"
                                     Grid.Column="1"
@@ -865,7 +864,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="3">
                                         <TextBlock Style="{StaticResource LabelText}" Text="智能视图" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="在主窗口显示今天、本周、逾期等快捷视图。" />
+                                        <TextBlock Style="{StaticResource HintText}" Text="数量汇总所有可见列表。" />
                                     </StackPanel>
                                     <ToggleSwitch
                                         x:Name="SmartViewToggle"
@@ -881,7 +880,7 @@
                                     x:Name="SmartViewOptions"
                                     Spacing="6"
                                     Visibility="Collapsed">
-                                    <TextBlock Style="{StaticResource HintText}" Text="勾选要显示的视图，用箭头调整顺序。" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="用箭头调整顺序。" />
                                     <StackPanel x:Name="SmartViewList" Spacing="0" Margin="0,4,0,0" />
                                 </StackPanel>
                             </StackPanel>
@@ -904,12 +903,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="启动时打开日历" />
-                                    <TextBlock
-                                        Style="{StaticResource HintText}"
-                                        Text="每次启动应用时自动展开日历窗口。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="启动时打开日历" />
                                 <ToggleSwitch
                                     x:Name="CalendarOpenOnStartupToggle"
                                     Grid.Column="1"
@@ -930,7 +924,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="3">
                                     <TextBlock Style="{StaticResource LabelText}" Text="日历放到系统托盘" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="显示独立日历图标。日历最小化时收进托盘，单击图标即可打开。" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="最小化后，单击托盘图标打开日历。" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="CalendarTrayToggle" Grid.Column="1" MinWidth="0"
                                     VerticalAlignment="Center" AutomationProperties.Name="日历放到系统托盘"
@@ -972,12 +966,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="一周第一天" />
-                                    <TextBlock
-                                        Style="{StaticResource HintText}"
-                                        Text="每周的起始星期。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="一周第一天" />
                                 <ComboBox
                                     x:Name="CalendarFirstDayBox"
                                     Grid.Column="1"
@@ -998,12 +987,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="默认日历" />
-                                    <TextBlock
-                                        Style="{StaticResource HintText}"
-                                        Text="新建日程时默认选中的日历。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="默认日历" />
                                 <ComboBox
                                     x:Name="DefaultCalendarBox"
                                     Grid.Column="1"
@@ -1021,10 +1005,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="日历字号" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="调整日历中的文字大小。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="日历字号" />
                                 <StackPanel
                                     Grid.Column="1"
                                     Orientation="Horizontal"
@@ -1171,7 +1152,7 @@
                             <StackPanel Spacing="8">
                                 <StackPanel Spacing="3">
                                     <TextBlock Style="{StaticResource LabelText}" Text="iCloud 日历" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="勾选要在日历窗口中显示的日历；日历本身在 iCloud 中管理。" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="勾选要显示的日历。" />
                                 </StackPanel>
                                 <StackPanel
                                     x:Name="CalendarSourceList"
@@ -1191,10 +1172,7 @@
                         <!--  默认新建颜色  -->
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="默认便签颜色" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="新建便签时默认使用的主题色。" />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource LabelText}" Text="默认便签颜色" />
                                 <controls:WrapPanel
                                     x:Name="StickyColorSwatchPanel"
                                     HorizontalSpacing="10"
@@ -1210,10 +1188,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="默认字号" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="新建便签的初始字号。" />
-                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource LabelText}" Text="默认字号" />
                                     <TextBlock
                                         x:Name="StickyFontSizeValue"
                                         Grid.Column="1"
@@ -1242,10 +1217,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="新建便签默认置顶" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="新便签自动置顶显示。" />
-                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource LabelText}" Text="新建便签默认置顶" />
                                     <ToggleSwitch
                                         x:Name="StickyDefaultPinnedToggle"
                                         Grid.Column="1"
@@ -1260,10 +1232,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Style="{StaticResource LabelText}" Text="启动时恢复便签" />
-                                        <TextBlock Style="{StaticResource HintText}" Text="打开应用时恢复上次留下的便签。" />
-                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource LabelText}" Text="启动时恢复便签" />
                                     <ToggleSwitch
                                         x:Name="StickyRestoreToggle"
                                         Grid.Column="1"
@@ -1301,7 +1270,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="2">
                                     <TextBlock Style="{StaticResource LabelText}" Text="便签放到系统托盘" />
-                                    <TextBlock Style="{StaticResource HintText}" Text="显示独立便签图标，单击即可打开便签管理。" />
+                                    <TextBlock Style="{StaticResource HintText}" Text="单击托盘图标管理便签。" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="StickyTrayToggle" Grid.Column="1" MinWidth="0"
                                     VerticalAlignment="Center" AutomationProperties.Name="便签放到系统托盘"
@@ -1416,11 +1385,11 @@
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
                                 <StackPanel Spacing="4">
-                                    <TextBlock Style="{StaticResource LabelText}" Text="ToDooo" FontSize="22" />
+                                    <TextBlock Style="{StaticResource LabelText}" Text="ToDooo2" FontSize="22" />
                                     <TextBlock x:Name="AboutText" Style="{StaticResource HintText}" IsTextSelectionEnabled="True" />
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource HintText}"
-                                    Text="ToDooo 是一款 Windows 桌面应用，把待办、日历和便签放在手边。提醒事项与日历通过同一个 iCloud 账号双向同步，便签保存在本机。" />
+                                    Text="提醒事项和日历与 iCloud 双向同步，便签保存在本机。" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SettingCard}">
@@ -1442,7 +1411,7 @@
                         <Border Style="{StaticResource SettingCard}">
                             <StackPanel Spacing="10">
                                 <TextBlock Style="{StaticResource LabelText}" Text="开源项目" />
-                                <TextBlock Style="{StaticResource HintText}" Text="ToDooo 基于 WinUI 3 构建，采用 MIT 许可证。可以在 GitHub 查看源码、浏览更新记录或反馈问题。" />
+                                <TextBlock Style="{StaticResource HintText}" Text="基于 WinUI 3 构建，采用 MIT 许可证。" />
                                 <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
                                     <HyperlinkButton Content="项目主页" NavigateUri="https://github.com/yeyt97/ToDooo2" />
                                     <HyperlinkButton Content="更新日志" NavigateUri="https://github.com/yeyt97/ToDooo2/releases" />

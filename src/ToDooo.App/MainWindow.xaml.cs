@@ -52,7 +52,6 @@ public sealed partial class MainWindow : Window
     private bool _started;
     private bool _exiting;
     private bool _dragging;
-    private bool _suppressAddCommit;
     private TodoEditorDialog? _editor;
     private SubtaskEditorDialog? _subtaskEditor;
     private NativeMethods.POINT _dragStartCursor;
@@ -80,6 +79,13 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ThemePalette.ApplyTextControlPalette(Root.Resources);
         TodoItem.AutoFoldCompletedSubtasks = _settings.Current.AutoFoldCompletedSubtasks;
+        ViewModel.Items.CollectionChanged += (_, _) =>
+        {
+            if (HasMultiSelection && !_selectionRefreshQueued)
+            {
+                _selectionRefreshQueued = _dispatcher.TryEnqueue(ReconcileSelection);
+            }
+        };
         ViewModel.Load();
         RestoreExpandedSubtasks();
         if (Enum.IsDefined(typeof(TodoFilter), _settings.Current.DefaultTab))
@@ -92,6 +98,7 @@ public sealed partial class MainWindow : Window
 
         ConfigureWindow();
         ConfigureAppleList();
+        BuildDoneRangeChips();
         BuildSmartViewChips();
         UpdateFilterVisuals();
 
@@ -117,7 +124,7 @@ public sealed partial class MainWindow : Window
         Activated += MainWindow_Activated;
 
         // 输入框的右键菜单是独立窗口，弹出时主窗口会失活；挂上开合事件才能区分「菜单」和「真离开」。
-        AttachComposerMenu(AddTextBox);
+        AttachComposerMenu(TabAddBox);
 
         HookNetworkRecovery();
 
@@ -598,9 +605,6 @@ public sealed partial class MainWindow : Window
 
     private void ConfigureWindow()
     {
-#if DEBUG
-        MainTitleText.Text = "ToDooo2";
-#endif
         _appWindow.Title = MainTitleText.Text;
         _appWindow.IsShownInSwitchers = false;
 
@@ -925,8 +929,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void CalendarButton_Click(object sender, RoutedEventArgs e) =>
-        SetCalendarExpanded(!_calendarExpanded);
+    private void CalendarButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_calendarAnimating || _exiting)
+        {
+            return;
+        }
+
+        var expand = !_calendarExpanded;
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (!_exiting)
+            {
+                SetCalendarExpanded(expand);
+            }
+        });
+    }
 
     private void SetCalendarExpanded(bool expanded, bool fromTray = false)
     {
@@ -959,13 +977,16 @@ public sealed partial class MainWindow : Window
 
             _calendarAnimating = true;
             _calendarExpanded = true;
-            _settings.Current.CalendarOpen = true;
-            _settings.Save();
             UpdateCalendarButtonVisual();
 
             var standalone = fromTray && (!NativeMethods.IsWindowVisible(_hwnd) || NativeMethods.IsIconic(_hwnd));
             _calendarHostWindow.ShowNextTo(standalone ? null : _appWindow, () =>
             {
+                if (_calendarExpanded && !_settings.Current.CalendarOpen)
+                {
+                    _settings.Current.CalendarOpen = true;
+                    _settings.Save();
+                }
                 if (!standalone)
                 {
                     SyncDockedRects();
@@ -1216,7 +1237,7 @@ public sealed partial class MainWindow : Window
     private void QuickAddFromHotkey()
     {
         ShowFromTray();
-        OpenAddBar();
+        StartTabComposer();
     }
 
     private void ToggleFromHotkey()
@@ -1260,11 +1281,11 @@ public sealed partial class MainWindow : Window
         }
         ViewModel.RestoreHiddenCloudLists(_settings.Current.HiddenTodoListIds);
         RefreshCloudTabsIfHiddenChanged();
-        ApplyTodoListLayout();
         ViewModel.RefreshCardVisuals();
 
         _reminder.LeadMinutes = _settings.Current.ReminderLeadMinutes;
         BuildSmartViewChips();
+        UpdateListActions();
         ScheduleCalendarRefresh();
         _calendarHostWindow?.Calendar.Refresh();
         RefreshStickyThemes();
@@ -1357,7 +1378,6 @@ public sealed partial class MainWindow : Window
                     // XAML 的 LostFocus 在这种场景下不触发，只能在这里补一次草稿提交。
                     _dispatcher.TryEnqueue(() =>
                     {
-                        CommitAddDraft();
                         Helpers.InlineTitleEditor.CommitActive();
                         CollapseCompletedSubtasksPeek();
                     });

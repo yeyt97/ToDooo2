@@ -46,6 +46,7 @@
                 <Button
                     x:Name="CalendarFiltersButton"
                     AutomationProperties.Name="日历显示选项"
+                    ToolTipService.ToolTip="筛选日历和提醒事项"
                     Style="{StaticResource FlatIconButtonStyle}">
                     <FontIcon x:Name="CalendarFiltersIcon" Glyph="&#xE71C;" FontSize="13" />
                     <Button.Flyout>
@@ -63,12 +64,12 @@
                                 Text="已完成提醒事项" />
                             <MenuFlyoutSubItem
                                 x:Name="TodoListsMenuItem"
-                                Text="按提醒事项筛选" />
+                                Text="提醒列表" />
                             <MenuFlyoutSeparator />
                             <!--  子菜单在展开时按仓库里的日历列表重建，勾选状态与设置页共用  -->
                             <MenuFlyoutSubItem
                                 x:Name="CalendarSourcesMenuItem"
-                                Text="按日历筛选" />
+                                Text="日历" />
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
@@ -352,6 +353,7 @@
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="在此日期新建任务"
+                                ToolTipService.ToolTip="新建提醒事项"
                                 Click="NewTask_Click"
                                 Style="{StaticResource FlatIconButtonStyle}">
                                 <FontIcon Glyph="&#xE710;" FontSize="11" />
@@ -421,6 +423,7 @@
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="新建倒数日"
+                                ToolTipService.ToolTip="新建倒数日"
                                 Click="NewCountdown_Click"
                                 Style="{StaticResource FlatIconButtonStyle}">
                                 <FontIcon Glyph="&#xE710;" FontSize="11" />

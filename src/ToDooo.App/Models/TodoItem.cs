@@ -162,7 +162,7 @@ public partial class TodoItem : ObservableObject
     private string listGroupCountText = string.Empty;
 
     [ObservableProperty]
-    private bool listAddActive;
+    private bool isSelected;
 
     public void RefreshCloudListAppearance()
     {
@@ -170,8 +170,20 @@ public partial class TodoItem : ObservableObject
         OnPropertyChanged(nameof(CloudListTitle));
     }
 
-    [ObservableProperty]
-    private bool subtasksExpanded;
+    private bool _subtasksExpanded;
+    private bool _showCompletedMatches;
+
+    internal bool SubtasksExpandedByUser { get; private set; }
+
+    public bool SubtasksExpanded
+    {
+        get => _subtasksExpanded;
+        set
+        {
+            SubtasksExpandedByUser = value;
+            SetSubtasksExpanded(value);
+        }
+    }
 
     [ObservableProperty]
     private bool subtaskAddActive;
@@ -192,14 +204,13 @@ public partial class TodoItem : ObservableObject
         CompletedSubtasksFoldOverride ?? AutoFoldCompletedSubtasks;
 
     public IEnumerable<SubtaskItem> VisibleSubtasks =>
-        IsCompletedSubtasksFolded && !CompletedSubtasksPeeking
-            ? Subtasks.Where(item => !item.IsDone)
-            : IsCompletedSubtasksFolded && CompletedSubtasksPeeking
-                ? Subtasks.Where(item => !item.IsDone).Concat(Subtasks.Where(item => item.IsDone))
-                : Subtasks;
+        !IsCompletedSubtasksFolded ? Subtasks :
+        CompletedSubtasksPeeking || _showCompletedMatches
+            ? Subtasks.Where(item => !item.IsDone).Concat(Subtasks.Where(item => item.IsDone))
+            : Subtasks.Where(item => !item.IsDone);
 
     public bool ShowCompletedSubtaskFoldBar =>
-        IsCompletedSubtasksFolded && SubtaskDoneCount > 0;
+        IsCompletedSubtasksFolded && !_showCompletedMatches && SubtaskDoneCount > 0;
 
     public string CompletedSubtaskFoldText =>
         $"已完成 {SubtaskDoneCount} 项";
@@ -218,10 +229,23 @@ public partial class TodoItem : ObservableObject
 
     public string SubtaskChevron => SubtasksExpanded ? "" : "";
 
-    partial void OnSubtasksExpandedChanged(bool value)
+    private void SetSubtasksExpanded(bool value)
     {
-        OnPropertyChanged(nameof(SubtaskCountText));
-        OnPropertyChanged(nameof(SubtaskChevron));
+        if (SetProperty(ref _subtasksExpanded, value, nameof(SubtasksExpanded)))
+        {
+            OnPropertyChanged(nameof(SubtaskChevron));
+        }
+    }
+
+    internal void RevealSubtaskMatches(bool expand, bool showCompleted)
+    {
+        SetSubtasksExpanded(SubtasksExpandedByUser || expand);
+        if (_showCompletedMatches != showCompleted)
+        {
+            _showCompletedMatches = showCompleted;
+            OnPropertyChanged(nameof(VisibleSubtasks));
+            OnPropertyChanged(nameof(ShowCompletedSubtaskFoldBar));
+        }
     }
 
     /// <summary>

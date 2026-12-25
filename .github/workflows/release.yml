@@ -174,4 +174,4 @@ jobs:
           # 只有 "release: vX" 的提交里瞎编。
           body_path: RELEASE_NOTES.md
           files: release-assets/*
-          generate_release_notes: true
+          generate_release_notes: false

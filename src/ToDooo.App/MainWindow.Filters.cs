@@ -1,26 +1,11 @@
-using System.IO;
-using System.Numerics;
-using Microsoft.UI.Composition;
-using Microsoft.UI.Composition.SystemBackdrops;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Markup;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
-using ToDooo.Interop;
+using ToDooo.Helpers;
 using ToDooo.Models;
-using ToDooo.Services;
 using ToDooo.ViewModels;
-using ToDooo.Views;
-using Windows.Graphics;
 using Windows.System;
-using Windows.UI;
-using WinRT;
 
 namespace ToDooo;
 
@@ -60,10 +45,18 @@ public sealed partial class MainWindow : Window
             };
         }
 
-        SearchBar.Visibility = Visibility.Visible;
-        // 搜索框展开时搜索按钮变灰禁用，收起后恢复。
-        SearchButton.IsEnabled = false;
+        CommitTabAddDraft();
+        ClearMultiSelection();
+        if (SearchBar.Visibility != Visibility.Visible)
+        {
+            SearchBar.Visibility = Visibility.Visible;
+            SearchIcon.Glyph = "\uE711";
+            AutomationProperties.SetName(SearchButton, "关闭搜索");
+            ToolTipService.SetToolTip(SearchButton, "关闭搜索 (Esc)");
+            Motion.Enter(SearchBar, vertical: -4);
+        }
         SearchBox.Focus(FocusState.Programmatic);
+        SearchBox.SelectAll();
     }
 
     private void Root_DismissEmptySearch_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -100,13 +93,16 @@ public sealed partial class MainWindow : Window
         // 把还在排队的输入立刻作废，否则防抖会在 130ms 后拿旧关键词再筛一次。
         FlushPendingSearch();
         SearchBar.Visibility = Visibility.Collapsed;
-        SearchButton.IsEnabled = true;
+        SearchIcon.Glyph = "\uE721";
+        AutomationProperties.SetName(SearchButton, "搜索");
+        ToolTipService.SetToolTip(SearchButton, "搜索 (Ctrl+F)");
     }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchDebounce;
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        ClearMultiSelection();
         ClearSearchButton.Visibility = SearchBox.Text.Length > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -124,8 +120,7 @@ public sealed partial class MainWindow : Window
 
     private void SearchDebounce_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        sender.Stop();
-        ViewModel.SetSearch(SearchBox.Text);
+        FlushPendingSearch();
     }
 
     /// <summary>收起搜索条时立刻同步一次，别让防抖里的旧关键词残留。</summary>
@@ -133,17 +128,14 @@ public sealed partial class MainWindow : Window
     {
         _searchDebounce?.Stop();
         ViewModel.SetSearch(SearchBox.Text);
+        UpdateListActions();
     }
 
-    private void ClearSearch_Click(object sender, RoutedEventArgs e) => CloseSearchBar();
-
-    private void SearchBox_LostFocus(object sender, RoutedEventArgs e)
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
     {
-        // 没内容就收起搜索条，不占位置。
-        if (SearchBox.Text.Length == 0 && SearchBar.Visibility == Visibility.Visible)
-        {
-            CloseSearchBar();
-        }
+        SearchBox.Text = string.Empty;
+        FlushPendingSearch();
+        SearchBox.Focus(FocusState.Programmatic);
     }
 
     private void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -152,13 +144,14 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             CloseSearchBar();
+            SearchButton.Focus(FocusState.Keyboard);
         }
     }
 
     private void NewTodoAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        FocusAddBox();
+        StartTabComposer();
     }
 
     private void SearchAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -170,6 +163,8 @@ public sealed partial class MainWindow : Window
     private void FilterAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
+        ClearMultiSelection();
+        CommitTabAddDraft();
         ViewModel.SetFilter(sender.Key switch
         {
             VirtualKey.Number1 => TodoFilter.All,
@@ -189,8 +184,7 @@ public sealed partial class MainWindow : Window
         // 总开关关掉时整栏不显示，也不必再建按钮。
         if (!_settings.Current.SmartViewEnabled)
         {
-            SmartViewPanel.Visibility = Visibility.Collapsed;
-            UpdateSmartViewVisuals();
+            ViewModel.ClearSmartView();
             UpdateFilterRowVisibility();
             return;
         }
@@ -216,9 +210,10 @@ public sealed partial class MainWindow : Window
             SmartViewPanel.Children.Add(button);
         }
 
-        SmartViewPanel.Visibility = _smartViewButtons.Count > 0
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        if (!_smartViewButtons.Any(button => button.Tag is SmartView view && (int)view == ViewModel.SelectedSmartView))
+        {
+            ViewModel.ClearSmartView();
+        }
         UpdateSmartViewVisuals();
         UpdateFilterRowVisibility();
     }
@@ -261,8 +256,11 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button { Tag: DoneRange range })
         {
+            ClearMultiSelection();
             ViewModel.SetDoneRange(range);
+            Motion.Enter(TodoContentHost, vertical: 4);
             UpdateDoneRangeVisuals();
+            UpdateListActions();
         }
     }
 
@@ -276,7 +274,7 @@ public sealed partial class MainWindow : Window
                 : PaletteBrush("TransparentBrush");
             button.Foreground = active
                 ? PaletteBrush("TextPrimaryBrush")
-                : PaletteBrush("TextMutedBrush");
+                : PaletteBrush("TextSecondaryBrush");
         }
     }
 
@@ -296,7 +294,9 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button { Tag: SmartView view })
         {
+            ClearMultiSelection();
             ViewModel.ToggleSmartView(view);
+            Motion.Enter(TodoContentHost, vertical: 4);
             UpdateFilterVisuals();
         }
     }
@@ -308,65 +308,74 @@ public sealed partial class MainWindow : Window
             var active = button.Tag is SmartView view && (int)view == ViewModel.SelectedSmartView;
             if (button.Tag is SmartView chipView)
             {
-                button.Content = $"{SmartViewInfo.Title(chipView)} {ViewModel.CountSmartView(chipView)}";
+                var count = ViewModel.CountSmartView(chipView);
+                var title = SmartViewInfo.Title(chipView);
+                button.Content = $"{title}  {count}";
+                AutomationProperties.SetName(button, $"{title}，共 {count} 项");
             }
             button.Background = active
                 ? PaletteBrush("SegmentSelectedBrush")
                 : PaletteBrush("TransparentBrush");
             button.Foreground = active
                 ? PaletteBrush("TextPrimaryBrush")
-                : PaletteBrush("TextMutedBrush");
+                : PaletteBrush("TextSecondaryBrush");
         }
     }
 
-    /// <summary>空列表上的那个按钮：按「为什么空」决定做什么，而不是永远把人推到新建。</summary>
     private void EmptyAction_Click(object sender, RoutedEventArgs e)
     {
-        switch (ViewModel.EmptyState)
+        if (ViewModel.EmptyState == MainViewModel.EmptyReason.NoTodos)
         {
-            case MainViewModel.EmptyReason.Search:
-                CloseSearchBar();
-                break;
-
-            case MainViewModel.EmptyReason.Filter:
-                ViewModel.ClearFilters();
-                UpdateFilterVisuals();
-                break;
-
-            default:
-                FocusAddBox();
-                break;
+            StartTabComposer();
+            return;
         }
+
+        if (ViewModel.EmptyState == MainViewModel.EmptyReason.NoLists)
+        {
+            OpenReminderSettings();
+            return;
+        }
+
+        ClearFilter_Click(sender, e);
+    }
+
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        ClearMultiSelection();
+        ViewModel.ClearFilters();
+        UpdateFilterVisuals();
+        Motion.Enter(TodoContentHost, vertical: 4);
     }
 
     private void UpdateFilterVisuals()
     {
-        SetStatVisual(AllFilterButton, ViewModel.Filter == TodoFilter.All);
-        SetStatVisual(ActiveStat, ViewModel.Filter == TodoFilter.Active);
-        SetStatVisual(ImportantStat, ViewModel.Filter == TodoFilter.Important);
-        SetStatVisual(DoneStat, ViewModel.Filter == TodoFilter.Done);
-
-        // 批量删除只在「已完成」视图里出现，避免在其他视图误触。
-        ClearCompletedButton.Visibility = ViewModel.Filter == TodoFilter.Done
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
-        // 一键顺延仅在「已逾期」智能视图且存在逾期条目时出现。
-        PostponeOverdueButton.Visibility =
-            ViewModel.Filter != TodoFilter.Done &&
-            ViewModel.SelectedSmartView == (int)SmartView.Overdue &&
-            ViewModel.HasOverdue
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-
-        // 切换分段筛选时，智能视图与完成时间筛选的选中态、可见性都要跟着刷。
+        UpdateListActions();
         UpdateSmartViewVisuals();
         UpdateFilterRowVisibility();
         UpdateDoneRangeVisuals();
     }
 
+    private void UpdateListActions()
+    {
+        CurrentFilterText.Text = ViewModel.Filter switch
+        {
+            TodoFilter.Active => "进行中",
+            TodoFilter.Important => "重要",
+            TodoFilter.Done => "已完成",
+            _ => string.Empty,
+        };
+        var filtered = ViewModel.Filter != TodoFilter.All;
+        var postpone = ViewModel.SelectedSmartView == (int)SmartView.Overdue && ViewModel.HasOverdue;
+        ClearFilterButton.Visibility = Bind.VisibleWhen(filtered);
+        ClearCompletedButton.Visibility = Bind.VisibleWhen(ViewModel.IsDoneView && ViewModel.HasCompleted);
+        PostponeOverdueButton.Visibility = Bind.VisibleWhen(postpone);
+        ListActions.Visibility = Bind.VisibleWhen(filtered || postpone);
+    }
+
     private void PostponeOverdue_Click(object sender, RoutedEventArgs e)
     {
+        FlushPendingSearch();
+        ClearMultiSelection();
         var count = ViewModel.RescheduleOverdueToToday(out var snapshot);
         UpdateFilterVisuals();
         if (count > 0)
@@ -375,38 +384,4 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // 分段筛选的选中态是一块中性高亮，而不是强调色或透明度差异。
-    private void SetStatVisual(Button button, bool active)
-    {
-        button.Background = active ? PaletteBrush("SegmentSelectedBrush") : PaletteBrush("TransparentBrush");
-        button.Foreground = PaletteBrush(active ? "TextPrimaryBrush" : "TextMutedBrush");
-    }
-
-    private void AllFilter_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.ClearSmartView();
-        ViewModel.SetFilter(TodoFilter.All);
-        UpdateFilterVisuals();
-    }
-
-    private void ActiveFilter_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.ClearSmartView();
-        ViewModel.SetFilter(TodoFilter.Active);
-        UpdateFilterVisuals();
-    }
-
-    private void ImportantFilter_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.ClearSmartView();
-        ViewModel.SetFilter(TodoFilter.Important);
-        UpdateFilterVisuals();
-    }
-
-    private void DoneFilter_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel.ClearSmartView();
-        ViewModel.SetFilter(TodoFilter.Done);
-        UpdateFilterVisuals();
-    }
 }

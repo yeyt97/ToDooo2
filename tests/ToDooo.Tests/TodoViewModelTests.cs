@@ -112,6 +112,129 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void Search_MatchesTagsAndRevealsSubtaskNotes()
+    {
+        var item = new TodoItem { Title = "行程" };
+        item.SetAppleTags(new[] { "Trip" });
+        var subtask = new SubtaskItem { Title = "订票", Note = "靠窗" };
+        subtask.SetAppleTags(new[] { "交通" });
+        item.Subtasks.Add(subtask);
+        _viewModel.AddItem(item);
+        _viewModel.Add("购物");
+
+        _viewModel.SetSearch("#trip");
+        Assert.Same(item, Assert.Single(_viewModel.Items));
+        _viewModel.SetSearch("交通");
+        Assert.Same(item, Assert.Single(_viewModel.Items));
+        Assert.True(item.SubtasksExpanded);
+        item.SubtasksExpanded = false;
+        _viewModel.SetSearch("靠窗");
+        Assert.True(item.SubtasksExpanded);
+    }
+
+    [Fact]
+    public void Search_RevealsFoldedMatchesWithoutChangingExpansionPreferences()
+    {
+        var collapsed = new TodoItem { Title = "准备", CompletedSubtasksFoldOverride = true };
+        var ticket = new SubtaskItem { Title = "购买车票", IsDone = true };
+        collapsed.Subtasks.Add(ticket);
+        var expanded = new TodoItem { Title = "出发", SubtasksExpanded = true };
+        expanded.Subtasks.Add(new SubtaskItem { Title = "领取车票" });
+        _viewModel.AddItem(collapsed);
+        _viewModel.AddItem(expanded);
+
+        _viewModel.SetSearch("车票");
+        Assert.True(collapsed.SubtasksExpanded);
+        Assert.Same(ticket, Assert.Single(collapsed.VisibleSubtasks));
+        Assert.False(collapsed.ShowCompletedSubtaskFoldBar);
+
+        _viewModel.SetSearch("准备");
+        Assert.False(collapsed.SubtasksExpanded);
+        Assert.Empty(collapsed.VisibleSubtasks);
+        Assert.True(collapsed.ShowCompletedSubtaskFoldBar);
+
+        _viewModel.SetSearch("车票");
+        _viewModel.SetSearch(null);
+        Assert.False(collapsed.SubtasksExpanded);
+        Assert.True(expanded.SubtasksExpanded);
+    }
+
+    [Fact]
+    public void AddDuringSmartView_RefreshesVisibleItemsOnce()
+    {
+        _viewModel.Add("出行");
+        _viewModel.ToggleSmartView(SmartView.Today);
+        var changes = 0;
+        _viewModel.Items.CollectionChanged += (_, _) => changes++;
+
+        _viewModel.Add("购物");
+
+        Assert.Equal(1, changes);
+        Assert.Equal(2, _viewModel.Items.Count);
+        Assert.Equal(-1, _viewModel.SelectedSmartView);
+    }
+
+    [Fact]
+    public void EmptyTabs_OffersListManagementUntilAListIsAvailable()
+    {
+        _viewModel.SetTabbedListMode(true);
+        Assert.Equal(MainViewModel.EmptyReason.NoLists, _viewModel.EmptyState);
+        Assert.True(_viewModel.ShowEmptyAction);
+        Assert.False(_viewModel.ShowFloatingAdd);
+
+        _viewModel.ReplaceCloudTabs(new[] { new CloudListTabInfo("work", "工作", null, 0) }, null);
+        Assert.False(_viewModel.ShowEmptyAction);
+        Assert.True(_viewModel.ShowFloatingAdd);
+        _viewModel.ToggleSmartView(SmartView.Today);
+        Assert.True(_viewModel.ShowEmptyAction);
+    }
+
+    [Fact]
+    public void CompletedView_OverridesHidingAndOnlyClearsVisibleConfirmedItems()
+    {
+        var target = new TodoItem { Title = "工作清单", CloudListId = "work", IsDone = true };
+        var other = new TodoItem { Title = "采购清单", CloudListId = "home", IsDone = true };
+        var excluded = new TodoItem { Title = "邮件", CloudListId = "work", IsDone = true };
+        var added = new TodoItem { Title = "新增清单", CloudListId = "work", IsDone = true };
+        foreach (var item in new[] { target, other, excluded, added })
+        {
+            _viewModel.AddItem(item);
+        }
+        _viewModel.ReplaceCloudTabs(new[]
+        {
+            new CloudListTabInfo("work", "工作", null, 0),
+            new CloudListTabInfo("home", "生活", null, 1),
+        }, null);
+        _viewModel.SetTabbedListMode(true);
+        _viewModel.SetHideCompleted(true);
+        Assert.Empty(_viewModel.Items);
+        _viewModel.SetFilter(TodoFilter.Done);
+        _viewModel.SetSearch("清单");
+        Assert.Equal(2, _viewModel.Items.Count);
+
+        var removed = _viewModel.ClearCompleted(new HashSet<long> { target.Id, other.Id, excluded.Id });
+        Assert.Same(target, Assert.Single(removed));
+        Assert.Same(added, Assert.Single(_viewModel.Items));
+        Assert.Equal(3, _repository.GetAll().Count);
+        Assert.DoesNotContain(_repository.GetAll(), item => item.Id == target.Id);
+    }
+
+    [Fact]
+    public void Postpone_OnlyChangesMatchingTasks()
+    {
+        var past = DateTime.Today.AddDays(-1);
+        var work = new TodoItem { Title = "工作", DueAt = past };
+        var travel = new TodoItem { Title = "旅行", DueAt = past };
+        _viewModel.AddItem(work);
+        _viewModel.AddItem(travel);
+        _viewModel.SetSearch("旅行");
+
+        Assert.Equal(1, _viewModel.RescheduleOverdueToToday(DateTime.Today));
+        Assert.Equal(past, work.DueAt);
+        Assert.Equal(DateTime.Today, travel.DueAt?.Date);
+    }
+
+    [Fact]
     public void TagAndFilter_Combine()
     {
         var a = new TodoItem { Title = "重要红色", IsImportant = true, TagIndex = 0 };
@@ -225,12 +348,14 @@ public sealed class TodoViewModelTests : IDisposable
     {
         _viewModel.Add("临时任务");
         var item = _viewModel.Items[0];
+        item.IsSelected = true;
 
         var removed = _viewModel.Delete(item);
         Assert.Empty(_viewModel.Items);
 
         _viewModel.Restore(new[] { removed });
         Assert.Single(_viewModel.Items);
+        Assert.False(_viewModel.Items[0].IsSelected);
         Assert.Equal("临时任务", _viewModel.Items[0].Title);
     }
 

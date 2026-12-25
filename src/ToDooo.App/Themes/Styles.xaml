@@ -76,14 +76,6 @@
     <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#F5F5F5" />
     <SolidColorBrush x:Key="ListViewItemSelectionIndicatorForeground" Color="Transparent" />
 
-    <!-- 禁用 Tab 键切焦时的系统高亮方框 -->
-    <SolidColorBrush x:Key="SystemControlFocusVisualPrimaryBrush" Color="Transparent" />
-    <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
-    <SolidColorBrush x:Key="FocusVisualPrimaryBrush" Color="Transparent" />
-    <SolidColorBrush x:Key="FocusVisualSecondaryBrush" Color="Transparent" />
-    <Thickness x:Key="FocusVisualPrimaryThickness">0</Thickness>
-    <Thickness x:Key="FocusVisualSecondaryThickness">0</Thickness>
-
     <Style x:Key="FlatIconButtonStyle" TargetType="Button">
         <Setter Property="Width" Value="30" />
         <Setter Property="Height" Value="30" />
@@ -192,8 +184,6 @@
         </Setter>
     </Style>
 
-    <Style x:Key="StatButtonStyle" TargetType="Button" BasedOn="{StaticResource SegmentButtonStyle}" />
-
     <!-- 子任务进度行：小号、左对齐、没有多余的按钮内边距 -->
     <Style x:Key="SubtaskToggleStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
@@ -207,6 +197,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="5">
+                        <Grid.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.1" />
+                        </Grid.BackgroundTransition>
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
@@ -227,44 +220,6 @@
                             Margin="0"
                             Padding="{TemplateBinding Padding}"
                             HorizontalAlignment="Left"
-                            VerticalAlignment="Center"
-                            Content="{TemplateBinding Content}" />
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- 列表分组标题：整行可点击，保留轻量的悬停反馈 -->
-    <Style x:Key="ListGroupHeaderStyle" TargetType="Button" BasedOn="{StaticResource SubtaskToggleStyle}">
-        <Setter Property="Padding" Value="6,4" />
-        <Setter Property="MinHeight" Value="28" />
-        <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="5">
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="CommonStates">
-                                <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="Root.Background" Value="{ThemeResource HoverBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="Root.Background" Value="{ThemeResource PressedBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Disabled" />
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                        <ContentPresenter
-                            Margin="0"
-                            Padding="{TemplateBinding Padding}"
-                            HorizontalAlignment="Stretch"
                             VerticalAlignment="Center"
                             Content="{TemplateBinding Content}" />
                     </Grid>
@@ -311,15 +266,18 @@
     <Style x:Key="SmartChipStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="10,3" />
+        <Setter Property="Padding" Value="9,4" />
         <Setter Property="MinWidth" Value="0" />
-        <Setter Property="MinHeight" Value="24" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="12">
+                    <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="8">
+                        <Grid.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.1" />
+                        </Grid.BackgroundTransition>
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
@@ -340,6 +298,7 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Padding="{TemplateBinding Padding}"
+                            Foreground="{TemplateBinding Foreground}"
                             Content="{TemplateBinding Content}" />
                     </Grid>
                 </ControlTemplate>
@@ -389,11 +348,9 @@
         </Setter>
     </Style>
 
-    <!-- 添加入口与任务卡片共用同一张「卡片」外观 -->
-    <!-- 添加框专用：原生 TextBox 的占位文字不吃 VerticalContentAlignment，
-         拉高后会贴顶。这里用极简模板把编辑区钉在垂直中心，占位文字由外层 TextBlock 承担。 -->
-    <!--  无边框输入：光标与文字严格贴在输入区（标题框、添加框共用）  -->
     <Style x:Key="AddTextBoxStyle" TargetType="TextBox">
+        <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -428,52 +385,12 @@
                             Padding="{TemplateBinding Padding}"
                             VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                             HorizontalAlignment="Stretch"
-                            HorizontalScrollMode="Disabled"
-                            HorizontalScrollBarVisibility="Disabled"
+                            HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
                             VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
                             VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
                             IsTabStop="False"
                             ZoomMode="Disabled" />
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style x:Key="AddButtonStyle" TargetType="Button">
-        <Setter Property="Background" Value="{ThemeResource ItemCardBrush}" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="HorizontalContentAlignment" Value="Left" />
-        <Setter Property="Padding" Value="8,5" />
-        <Setter Property="MinHeight" Value="46" />
-        <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="{StaticResource ItemCornerRadius}">
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="CommonStates">
-                                <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="Root.Background" Value="{ThemeResource ItemCardHoverBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="Root.Background" Value="{ThemeResource PressedBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Disabled" />
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                        <ContentPresenter
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Center"
-                            Padding="{TemplateBinding Padding}"
-                            Content="{TemplateBinding Content}"
-                            Foreground="{TemplateBinding Foreground}" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -577,6 +494,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid x:Name="Root" Background="Transparent" CornerRadius="5">
+                        <Grid.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.1" />
+                        </Grid.BackgroundTransition>
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
@@ -637,10 +557,7 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Ellipse
-                            Fill="{TemplateBinding Background}"
-                            Stroke="{TemplateBinding Background}"
-                            StrokeThickness="1" />
+                        <Ellipse Fill="{TemplateBinding Background}" />
                         <ContentPresenter
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
@@ -754,12 +671,15 @@
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="0" />
         <Setter Property="IsThreeState" Value="False" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CheckBorderBrush}" />
+        <Setter Property="Background" Value="{ThemeResource AccentBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
-                    <Grid x:Name="Root" Width="20" Height="20" Background="Transparent">
+                    <Grid x:Name="Root" Background="Transparent">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
@@ -786,43 +706,23 @@
                                 <VisualState x:Name="Checked">
                                     <VisualState.Setters>
                                         <Setter Target="Fill.Opacity" Value="1" />
-                                        <Setter Target="Check.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                         <Setter Target="Check.Opacity" Value="1" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Border
-                            x:Name="HoverRing"
-                            Width="20"
-                            Height="20"
-                            CornerRadius="10"
-                            Background="{ThemeResource HoverBrush}"
-                            Opacity="0" />
-                        <Border
-                            x:Name="Box"
+                        <Ellipse
                             Width="18"
                             Height="18"
-                            CornerRadius="9"
-                            BorderThickness="1.5"
-                            BorderBrush="{ThemeResource CheckBorderBrush}"
-                            Background="Transparent"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center" />
-                        <Border
-                            x:Name="Fill"
-                            Width="12"
-                            Height="12"
-                            CornerRadius="6"
-                            Background="{ThemeResource AccentBrush}"
-                            Opacity="0"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center" />
+                            Stroke="{TemplateBinding BorderBrush}"
+                            StrokeThickness="1.5" />
+                        <Ellipse x:Name="HoverRing" Width="18" Height="18" Fill="{ThemeResource HoverBrush}" Opacity="0" />
+                        <Ellipse x:Name="Fill" Width="18" Height="18" Fill="{TemplateBinding Background}" Opacity="0" />
                         <FontIcon
                             x:Name="Check"
                             Glyph="&#xE73E;"
-                            FontSize="10"
-                            Foreground="{ThemeResource CheckGlyphBrush}"
+                            FontSize="11"
+                            Foreground="{TemplateBinding Foreground}"
                             Opacity="0"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center" />
@@ -834,12 +734,12 @@
 
     <Style x:Key="TodoCardBorderStyle" TargetType="Border">
         <Setter Property="MinHeight" Value="50" />
-        <Setter Property="Padding" Value="8,6" />
-        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="Padding" Value="9,8,10,8" />
+        <Setter Property="Margin" Value="0,3" />
         <Setter Property="Background" Value="{ThemeResource ItemCardBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource ItemCardStrokeBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource ItemCornerRadius}" />
+        <Setter Property="CornerRadius" Value="10" />
     </Style>
 
     <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">

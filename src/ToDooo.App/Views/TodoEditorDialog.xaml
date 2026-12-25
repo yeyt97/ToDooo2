@@ -28,12 +28,6 @@
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
 
-            <Style x:Key="GroupHeader" TargetType="TextBlock">
-                <Setter Property="Margin" Value="16,10,0,6" />
-                <Setter Property="FontSize" Value="11" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{ThemeResource TextMutedBrush}" />
-            </Style>
             <Style x:Key="Card" TargetType="Border">
                 <Setter Property="Padding" Value="14,10,14,12" />
                 <Setter Property="Background" Value="{ThemeResource ItemCardBrush}" />
@@ -54,7 +48,7 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Padding" Value="0,1,8,1" />
-                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -132,7 +126,7 @@
             <StackPanel Spacing="10">
 
                 <!--  主卡片：标题 / 截止 / 重复  -->
-                <Border Style="{StaticResource Card}" Padding="12,4,14,10">
+                <Border Style="{StaticResource Card}" Padding="14,4,14,10">
                         <StackPanel Spacing="8">
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
@@ -147,6 +141,8 @@
                                       文字和光标看起来会偏离输入区  -->
                                 <TextBox
                                     x:Name="TitleBox"
+                                    AutomationProperties.Name="标题"
+                                    PlaceholderText="任务标题"
                                     Grid.Column="1"
                                     MinHeight="40"
                                     MaxLength="120"
@@ -240,42 +236,34 @@
                                     <ComboBoxItem Content="每月" />
                                 </ComboBox>
                             </Grid>
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource LabelText}" Text="标记为重要" />
+                                <ToggleSwitch
+                                    x:Name="ImportantToggle"
+                                    Grid.Column="1"
+                                    AutomationProperties.Name="标记为重要"
+                                    MinWidth="0"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
                         </StackPanel>
                 </Border>
 
-                <TextBlock Style="{StaticResource GroupHeader}" Text="选项" />
                 <Border Style="{StaticResource Card}">
                     <StackPanel Spacing="10">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource LabelText}" Text="标记为重要" />
-                            <ToggleSwitch
-                                x:Name="ImportantToggle"
-                                Grid.Column="1"
-                                AutomationProperties.Name="标记为重要"
-                                MinWidth="0"
-                                OffContent=""
-                                OnContent="" />
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <TextBlock Style="{StaticResource GroupHeader}" Text="详细信息" />
-                <Border Style="{StaticResource Card}">
-                    <StackPanel Spacing="10">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <!--  标签字号 13、备注正文 12，行高不同；用微调边距让两者首行齐平  -->
                             <TextBlock
                                 Width="40"
                                 VerticalAlignment="Top"
-                                Margin="0,-1,0,0"
+                                Margin="0,1,0,0"
                                 Style="{StaticResource LabelText}"
                                 Text="备注" />
                             <TextBox
@@ -288,12 +276,11 @@
                                 Style="{StaticResource NoteTextBoxStyle}"
                                 VerticalContentAlignment="Top"
                                 MaxLength="1000"
-                                PlaceholderText="备注"
                                 TextWrapping="Wrap" />
                         </Grid>
                         <Grid
                             x:Name="TagsSection"
-                            ColumnSpacing="12">
+                            ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -301,7 +288,7 @@
                             <TextBlock
                                 Width="40"
                                 VerticalAlignment="Top"
-                                Margin="0,-1,0,0"
+                                Margin="0,1,0,0"
                                 Style="{StaticResource LabelText}"
                                 Text="标签" />
                             <StackPanel
@@ -340,11 +327,10 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Style="{StaticResource GroupHeader}" Text="子任务" />
                 <Border Style="{StaticResource Card}">
                     <StackPanel Spacing="8">
                         <Grid>
-                            <TextBlock Style="{StaticResource LabelText}" Text="进度" />
+                            <TextBlock Style="{StaticResource LabelText}" Text="子任务" />
                             <StackPanel
                                 HorizontalAlignment="Right"
                                 Orientation="Horizontal"

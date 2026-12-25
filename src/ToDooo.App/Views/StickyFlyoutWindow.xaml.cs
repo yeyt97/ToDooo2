@@ -398,13 +398,12 @@ public sealed partial class StickyFlyoutWindow : Window
             .OrderByDescending(n => n.Pinned)
             .ThenByDescending(n => n.UpdatedAt)
             .ToList();
-        EmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = all.Count == 0 ? "还没有便签，点右上角 + 新建一张" : "没有匹配的便签";
 
         foreach (var note in filtered)
         {
             ListPanel.Children.Add(BuildCard(note));
         }
+        UpdateEmptyState();
     }
 
     private UIElement BuildCard(StickyNote note)
@@ -416,6 +415,7 @@ public sealed partial class StickyFlyoutWindow : Window
         var card = new Border
         {
             Style = (Style)Application.Current.Resources["TodoCardBorderStyle"],
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(120) },
             MinHeight = 46,
             Padding = new Thickness(10, 8, 6, 8),
             Margin = new Thickness(0),
@@ -467,7 +467,7 @@ public sealed partial class StickyFlyoutWindow : Window
         textStack.Children.Add(new TextBlock
         {
             Text = $"{note.UpdatedAt.ToLocalTime():MM/dd HH:mm}{pin}",
-            FontSize = 10.5,
+            FontSize = 11,
             Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
         });
 
@@ -614,7 +614,7 @@ public sealed partial class StickyFlyoutWindow : Window
     private void UpdateEmptyState()
     {
         EmptyText.Visibility = ListPanel.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = _store.Notes.Count == 0 ? "还没有便签，点右上角 + 新建一张" : "没有匹配的便签";
+        EmptyText.Text = _store.Notes.Count == 0 ? "暂无便签" : "没有匹配的便签";
     }
 
     private void InsertNewCardSmoothly(StickyNote note)
@@ -640,27 +640,33 @@ public sealed partial class StickyFlyoutWindow : Window
     private void SearchAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
+        OpenSearchBar();
+    }
+
+    private void OpenSearchBar()
+    {
         if (SearchBar.Visibility != Visibility.Visible)
         {
             TagPanel.Visibility = Visibility.Collapsed;
             SearchBar.Visibility = Visibility.Visible;
+            SearchIcon.Glyph = "\uE711";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SearchButton, "关闭搜索");
+            ToolTipService.SetToolTip(SearchButton, "关闭搜索 (Esc)");
+            Helpers.Motion.Enter(SearchBar, horizontal: 4);
         }
-
         SearchBox.Focus(FocusState.Programmatic);
         SearchBox.SelectAll();
     }
 
     private void SearchButton_Click(object sender, RoutedEventArgs e)
     {
-        if (SearchBar.Visibility != Visibility.Visible)
+        if (SearchBar.Visibility == Visibility.Visible)
         {
-            TagPanel.Visibility = Visibility.Collapsed;
-            SearchBar.Visibility = Visibility.Visible;
-            SearchBox.Focus(FocusState.Programmatic);
+            CloseSearchBar();
         }
         else
         {
-            CloseSearchBar();
+            OpenSearchBar();
         }
     }
 
@@ -670,16 +676,15 @@ public sealed partial class StickyFlyoutWindow : Window
         ClearSearchButton.Visibility = Visibility.Collapsed;
         SearchBar.Visibility = Visibility.Collapsed;
         TagPanel.Visibility = Visibility.Visible;
+        SearchIcon.Glyph = "\uE721";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SearchButton, "搜索便签");
+        ToolTipService.SetToolTip(SearchButton, "搜索便签 (Ctrl+F)");
     }
 
-    private void ClearSearch_Click(object sender, RoutedEventArgs e) => CloseSearchBar();
-
-    private void SearchBox_LostFocus(object sender, RoutedEventArgs e)
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
     {
-        if (SearchBox.Text.Length == 0 && SearchBar.Visibility == Visibility.Visible)
-        {
-            CloseSearchBar();
-        }
+        SearchBox.Text = string.Empty;
+        SearchBox.Focus(FocusState.Programmatic);
     }
 
     private void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -688,6 +693,7 @@ public sealed partial class StickyFlyoutWindow : Window
         {
             e.Handled = true;
             CloseSearchBar();
+            SearchButton.Focus(FocusState.Keyboard);
         }
     }
 

@@ -26,16 +26,13 @@ public sealed partial class MainWindow
 
     private void ConfigureAppleList()
     {
-        MainTitleText.Text = "ToDooo2";
-        ViewModel.SetFilter(ViewModels.TodoFilter.All);
         ViewModel.SetHideCompleted(true);
         AppleRepository.SelectedList = null;
         ViewModel.GroupItemsByList = true;
         ViewModel.RestoreCollapsedCloudLists(_settings.Current.CollapsedTodoListIds);
         ViewModel.RestoreHiddenCloudLists(_settings.Current.HiddenTodoListIds);
         RefreshCloudTabs();
-        ApplyTodoListLayout();
-        ViewModel.RefreshCardVisuals();
+        ViewModel.SetTabbedListMode(true);
         // Keep the original list scroll and live input untouched when a periodic sync finds no change.
         AppleRepository.Service.EventReceived += (name, data) =>
         {
@@ -74,23 +71,14 @@ public sealed partial class MainWindow
         _icloudSyncFailed = false;
         _icloudSyncFailureMessage = string.Empty;
         UpdateCloudSyncStatus();
-        if (_tabAddPendingItem is not null ||
-            _tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
-        {
-            _appleReloadDeferred = true;
-            return;
-        }
-
-        if (_cloudReorderInProgress || _tabTransitionRunning)
+        if (_cloudReorderInProgress || ViewModel.TabComposerActive)
         {
             _appleReloadDeferred = true;
             return;
         }
 
         if (Helpers.InlineTitleEditor.ActiveTitle is not null || _subtaskAddBox is not null ||
-            _listAddBox is not null || _listAddHost is not null ||
-            _tabAddBox is not null || ViewModel.TabComposerActive ||
-            AddBar.Visibility == Visibility.Visible || _editor is not null || _subtaskEditor is not null)
+            _editor is not null || _subtaskEditor is not null)
         {
             return;
         }
@@ -103,10 +91,7 @@ public sealed partial class MainWindow
 
     private void FlushDeferredAppleReload()
     {
-        if (!_appleReloadDeferred ||
-            _cloudReorderInProgress ||
-            _tabAddPendingItem is not null ||
-            _tabComposerPhase is TabComposerPhase.Collapsing or TabComposerPhase.Success)
+        if (!_appleReloadDeferred || _cloudReorderInProgress || ViewModel.TabComposerActive)
         {
             return;
         }
@@ -135,7 +120,7 @@ public sealed partial class MainWindow
         UpdateLogoSyncVisual(active);
 
         var visual = ElementCompositionPreview.GetElementVisual(SyncStatusSpinnerHost);
-        if (!active)
+        if (!active || !Helpers.Motion.Enabled)
         {
             visual.StopAnimation("RotationAngleInDegrees");
             visual.RotationAngleInDegrees = 0f;
@@ -266,6 +251,7 @@ public sealed partial class MainWindow
     {
         _contextMenuOpen = true;
         CancelDockRetract();
+        BackgroundCompletedMenuItem.Visibility = Helpers.Bind.VisibleWhen(ViewModel.Filter == ViewModels.TodoFilter.All);
         BackgroundCompletedMenuItem.Text = _appleShowCompleted ? "隐藏已完成" : "显示已完成";
         BackgroundSubtasksMenuItem.Text = ViewModel.SubtasksToggleText;
         BackgroundSubtasksMenuItem.Visibility = ViewModel.HasVisibleSubtasks
@@ -277,8 +263,11 @@ public sealed partial class MainWindow
 
     private void BackgroundCompleted_Click(object sender, RoutedEventArgs e)
     {
+        ClearMultiSelection();
         _appleShowCompleted = !_appleShowCompleted;
         ViewModel.SetHideCompleted(!_appleShowCompleted);
+        UpdateListActions();
+        Helpers.Motion.Enter(TodoContentHost, vertical: 4);
     }
 
     private void BackgroundSubtasks_Click(object sender, RoutedEventArgs e)
@@ -315,42 +304,10 @@ public sealed partial class MainWindow
         if (sender is FrameworkElement { DataContext: TodoItem todo }) ToggleSubtaskExpansion(todo);
     }
 
-    private void AppleListGroup_Click(object sender, RoutedEventArgs e)
+    private void OpenReminderSettings()
     {
-        if (sender is not FrameworkElement { DataContext: TodoItem todo } || todo.CloudListId.Length == 0)
-        {
-            return;
-        }
-
-        if (!ViewModel.CollapsedCloudListIds.Contains(todo.CloudListId))
-        {
-            CommitListAddForList(todo.CloudListId);
-        }
-
-        ViewModel.ToggleCloudListCollapsed(todo.CloudListId);
-        _settings.Current.CollapsedTodoListIds = ViewModel.CollapsedCloudListIds.ToList();
-        _settings.Save();
+        var settings = EnsureSettingsWindow();
+        settings.ShowRemindersPage();
+        settings.Activate();
     }
-
-    private void AppleListGroupHide_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string listId } || listId.Length == 0)
-        {
-            return;
-        }
-
-        CommitListAddForList(listId);
-
-        if (!ViewModel.SetCloudListVisible(listId, false))
-        {
-            return;
-        }
-
-        _settings.Current.HiddenTodoListIds = ViewModel.HiddenCloudListIds.ToList();
-        _settings.Save();
-        RefreshCloudTabs();
-        _settingsWindow?.RefreshTodoListOptions();
-        ShowToast("已隐藏该列表，可在设置里重新显示");
-    }
-
 }

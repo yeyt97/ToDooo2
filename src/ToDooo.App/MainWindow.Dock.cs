@@ -159,19 +159,8 @@ public sealed partial class MainWindow : Window
             CommitSubtaskAdd(addBox, keepOpen: false);
         }
 
-        if (_listAddBox is { } listAddBox &&
-            !IsInsideTagged(source, "ListGroupAddCard") &&
-            !IsInsideTagged(source, "ListGroupAddBox") &&
-            !IsInsideTagged(source, "ListGroupAddCheck") &&
-            !_composerMenuOpen)
-        {
-            CommitListAdd(listAddBox, keepOpen: false);
-        }
-
         if (ViewModel.TabComposerActive &&
             !IsInsideTagged(source, "TabAddCard") &&
-            !IsInsideTagged(source, "TabAddBox") &&
-            !IsInsideTagged(source, "TabAddCheck") &&
             !_composerMenuOpen)
         {
             CommitTabAddDraft();

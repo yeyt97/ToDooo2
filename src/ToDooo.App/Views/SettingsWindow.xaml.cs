@@ -296,6 +296,12 @@ public sealed partial class SettingsWindow : Window
 
     // ---- 侧栏导航 + 响应式收缩 -------------------------------------------------
 
+    internal void ShowRemindersPage()
+    {
+        NavReminders.IsChecked = true;
+        RemindersPage.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton { Tag: string tag })
@@ -324,11 +330,9 @@ public sealed partial class SettingsWindow : Window
 
         UpdateNavSelectionVisuals(tag);
 
-        // 与 Twinkle Tray 的 pageSectionIn 一致：整页从下方 90px 处升起，0.6s 收尾，
-        // 透明度在 80% 处就到 1，剩下的位移尾巴完全看得见，所以显得飘。
         if (_ready)
         {
-            PlayPageRise(PageForTag(tag));
+            Motion.Enter(PageForTag(tag), vertical: 8);
         }
     }
 
@@ -342,38 +346,6 @@ public sealed partial class SettingsWindow : Window
         "about" => AboutPage,
         _ => GeneralPage,
     };
-
-    /// <summary>
-    /// 照搬 Twinkle Tray 的 <c>pageSectionIn</c>：
-    /// <c>animation: 0.6s cubic-bezier(0.075, 0.82, 0.165, 1)</c>，
-    /// 关键帧为 0% 透明 + 下移 90px、80% 完全不透明、100% 归位。
-    /// </summary>
-    private static void PlayPageRise(FrameworkElement element, float rise = 90f)
-    {
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var visual = ElementCompositionPreview.GetElementVisual(element);
-        var compositor = visual.Compositor;
-        // cubic-bezier(0.075, 0.82, 0.165, 1)：起手极快、尾巴很长。
-        var ease = compositor.CreateCubicBezierEasingFunction(
-            new Vector2(0.075f, 0.82f), new Vector2(0.165f, 1f));
-
-        visual.StopAnimation("Translation");
-        visual.StopAnimation("Opacity");
-
-        var slide = compositor.CreateVector3KeyFrameAnimation();
-        slide.InsertKeyFrame(0f, new Vector3(0f, rise, 0f));
-        slide.InsertKeyFrame(1f, Vector3.Zero, ease);
-        slide.Duration = TimeSpan.FromMilliseconds(600);
-
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0f, 0f);
-        fade.InsertKeyFrame(0.8f, 1f, ease);
-        fade.InsertKeyFrame(1f, 1f);
-        fade.Duration = TimeSpan.FromMilliseconds(600);
-
-        visual.StartAnimation("Translation", slide);
-        visual.StartAnimation("Opacity", fade);
-    }
 
     /// <summary>侧栏选中态：整条高亮底色 + 左侧竖条 + 图标文字提亮，全部做渐变过渡。</summary>
     private void UpdateNavSelectionVisuals(string selectedTag)
@@ -392,14 +364,15 @@ public sealed partial class SettingsWindow : Window
         var selectedBackground = SolidColor(resources["NavSelectedBrush"]);
         var clear = Color.FromArgb(0, 0, 0, 0);
 
+        var animate = _ready && Motion.Enabled;
         foreach (var nav in NavItems())
         {
             var selected = nav.Tag == selectedTag;
             // 强调色条本身跟着主题/自定义主题色走，这里每次重新取，别缓存旧画刷。
             nav.Bar.Background = accent;
-            SetAccentBar(nav.Bar, selected, _ready);
+            SetAccentBar(nav.Bar, selected, animate);
 
-            if (!_ready)
+            if (!animate)
             {
                 nav.Background.Color = selected ? selectedBackground : clear;
                 nav.Foreground.Color = selected ? primary : secondary;
@@ -411,10 +384,6 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>
-    /// 强调条从左侧「长出来」，照抄 Twinkle Tray 的
-    /// <c>::before { transform: scaleX(0); transform-origin: 0 50%; transition: transform .2s, opacity .2s }</c>。
-    /// </summary>
     private static void SetAccentBar(Border bar, bool selected, bool animate)
     {
         var visual = ElementCompositionPreview.GetElementVisual(bar);
@@ -433,9 +402,8 @@ public sealed partial class SettingsWindow : Window
             new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1f));
 
         var scale = compositor.CreateVector3KeyFrameAnimation();
-        scale.InsertKeyFrame(0f, new Vector3(visual.Scale.X, 1f, 1f));
         scale.InsertKeyFrame(1f, target, ease);
-        scale.Duration = TimeSpan.FromMilliseconds(200);
+        scale.Duration = TimeSpan.FromMilliseconds(150);
         visual.StartAnimation("Scale", scale);
     }
 
@@ -452,7 +420,7 @@ public sealed partial class SettingsWindow : Window
         var animation = new ColorAnimation
         {
             To = to,
-            Duration = new Duration(TimeSpan.FromMilliseconds(200)),
+            Duration = new Duration(TimeSpan.FromMilliseconds(150)),
             EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(animation, brush);
@@ -573,8 +541,8 @@ public sealed partial class SettingsWindow : Window
         // SizeChanged 传进来的已经是 DIP，不要再除缩放，否则高 DPI 下会误判成窄屏。
         var compact = widthDip < NavCollapseThreshold;
         var target = compact ? NavCompactWidth : NavExpandedWidth;
-        if (compact == _navCompact && _navAnimTimer is null &&
-            Math.Abs(NavColumn.Width.Value - target) < 0.5)
+        if (compact == _navCompact && (_navAnimTimer?.IsRunning == true ||
+            Math.Abs(NavColumn.Width.Value - target) < 0.5))
         {
             return;
         }
@@ -599,6 +567,7 @@ public sealed partial class SettingsWindow : Window
         // 全部遍历 NavItems()，避免以后加导航项时漏掉某一项导致它被裁一半。
         foreach (var item in NavItems())
         {
+            ToolTipService.SetToolTip(item.Item, compact ? item.Text.Text : null);
             item.Icon.Margin = new Thickness(0);
             item.Content.ColumnSpacing = compact ? 0 : 12;
             item.BarColumn.Width = compact ? new GridLength(0) : new GridLength(4);
@@ -609,6 +578,13 @@ public sealed partial class SettingsWindow : Window
         NavPanel.Margin = compact
             ? new Thickness(6, 4, 6, 0)
             : new Thickness(12, 4, 8, 0);
+
+        if (!Motion.Enabled)
+        {
+            _navAnimStep = NavAnimSteps - 1;
+            OnNavAnimTick();
+            return;
+        }
 
         if (_navAnimTimer is null)
         {

@@ -184,7 +184,6 @@ public sealed partial class CalendarHostWindow : Window
 
         RestoreFromTaskbarIfMinimized();
 
-        CalendarPane.JumpToToday();
         var scale = DpiScale.ForOwner(owner, _hwnd);
         NativeMethods.RECT ownerRect;
         if (owner is null || !NativeMethods.GetWindowRect(Win32Interop.GetWindowFromWindowId(owner.Id), out ownerRect))
@@ -244,12 +243,12 @@ public sealed partial class CalendarHostWindow : Window
         _slideFromRight = placedOnLeft;
 
         var calVisual = ElementCompositionPreview.GetElementVisual(CalendarPane);
+        var animate = Motion.Enabled;
         calVisual.StopAnimation("Translation");
         calVisual.StopAnimation("Opacity");
-        calVisual.Opacity = 0f;
-        calVisual.Properties.InsertVector3("Translation", new Vector3(_slideFromRight ? 36f : -36f, 0f, 0f));
+        calVisual.Opacity = animate ? 0f : 1f;
+        calVisual.Properties.InsertVector3("Translation", Vector3.Zero);
 
-        CalendarPane.ResetLayoutCache();
         CalendarPane.ApplyThemeOnly();
 
         WindowCloak.ShowCloaked(
@@ -266,16 +265,21 @@ public sealed partial class CalendarHostWindow : Window
                     NativeMethods.SWP_NOACTIVATE);
                 _appWindow.Show();
                 Activate();
+                Root.UpdateLayout();
+                CalendarPane.JumpToToday();
             },
-            onRevealed: () =>
-            {
-                CalendarPane.EnsureRefreshed();
-                AnimateSlideIn(onShown);
-            });
+            onRevealed: () => AnimateSlideIn(onShown));
     }
 
     public void HideAnimated(Action? onHidden = null)
     {
+        if (!Motion.Enabled)
+        {
+            HideImmediate();
+            onHidden?.Invoke();
+            return;
+        }
+
         SaveCalendarSize();
         var calVisual = ElementCompositionPreview.GetElementVisual(CalendarPane);
         var compositor = calVisual.Compositor;
@@ -287,7 +291,7 @@ public sealed partial class CalendarHostWindow : Window
         var slideAnim = compositor.CreateVector3KeyFrameAnimation();
         slideAnim.Duration = TimeSpan.FromMilliseconds(150);
         slideAnim.InsertKeyFrame(0f, Vector3.Zero);
-        slideAnim.InsertKeyFrame(1f, new Vector3(_slideFromRight ? 36f : -36f, 0f, 0f), ease);
+        slideAnim.InsertKeyFrame(1f, new Vector3(_slideFromRight ? 14f : -14f, 0f, 0f), ease);
 
         var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
         fadeAnim.Duration = TimeSpan.FromMilliseconds(130);
@@ -347,18 +351,23 @@ public sealed partial class CalendarHostWindow : Window
         var calVisual = ElementCompositionPreview.GetElementVisual(CalendarPane);
         var compositor = calVisual.Compositor;
 
-        var ease = compositor.CreateCubicBezierEasingFunction(
-            new Vector2(0.16f, 1f),
-            new Vector2(0.3f, 1f));
+        if (!Motion.Enabled)
+        {
+            calVisual.Opacity = 1;
+            onCompleted?.Invoke();
+            return;
+        }
+
+        var ease = Motion.EaseOut(compositor);
 
         var slideAnim = compositor.CreateVector3KeyFrameAnimation();
-        slideAnim.Duration = TimeSpan.FromMilliseconds(200);
-        slideAnim.InsertKeyFrame(0f, new Vector3(_slideFromRight ? 36f : -36f, 0f, 0f));
+        slideAnim.Duration = TimeSpan.FromMilliseconds(180);
+        slideAnim.InsertKeyFrame(0f, new Vector3(_slideFromRight ? 14f : -14f, 0f, 0f));
         slideAnim.InsertKeyFrame(1f, Vector3.Zero, ease);
 
         var fadeAnim = compositor.CreateScalarKeyFrameAnimation();
         fadeAnim.Duration = TimeSpan.FromMilliseconds(160);
-        fadeAnim.InsertKeyFrame(0f, 0f);
+        fadeAnim.InsertKeyFrame(0f, 0.6f);
         fadeAnim.InsertKeyFrame(1f, 1f, ease);
 
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
