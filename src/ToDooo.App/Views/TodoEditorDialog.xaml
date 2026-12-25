@@ -57,6 +57,8 @@
                                 <ContentPresenter
                                     x:Name="PlaceholderTextContentPresenter"
                                     Margin="{TemplateBinding Padding}"
+                                    Content="{TemplateBinding PlaceholderText}"
+                                    Foreground="{ThemeResource TextMutedBrush}"
                                     VerticalAlignment="Top"
                                     IsHitTestVisible="False" />
                                 <ScrollViewer
@@ -299,6 +301,7 @@
                                     MaxLength="256"
                                     MinHeight="28"
                                     AutomationProperties.Name="添加标签"
+                                    PlaceholderText="输入标签，回车或离开输入框添加"
                                     Style="{StaticResource NoteTextBoxStyle}"
                                     VerticalContentAlignment="Top"
                                     TextWrapping="NoWrap" />

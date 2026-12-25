@@ -109,6 +109,7 @@
                                 MinHeight="28"
                                 Padding="0"
                                 AutomationProperties.Name="添加标签"
+                                PlaceholderText="输入标签，回车或离开输入框添加"
                                 Style="{StaticResource AddTextBoxStyle}"
                                 FontSize="12"
                                 VerticalContentAlignment="Center"

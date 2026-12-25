@@ -22,6 +22,7 @@ internal sealed class AppleTagEditor
     private readonly Brush _accent;
     private readonly Brush _secondary;
     private bool _updating;
+    private bool _composing;
 
     public AppleTagEditor(
         WrapPanel selectedPanel,
@@ -42,6 +43,15 @@ internal sealed class AppleTagEditor
         _secondary = Brush("TextSecondaryBrush");
         _input.TextChanged += Input_TextChanged;
         _input.KeyDown += Input_KeyDown;
+        _input.TextCompositionStarted += (_, _) => _composing = true;
+        _input.TextCompositionEnded += (_, _) =>
+        {
+            _composing = false;
+            QueueCommitIfFocusLeft();
+        };
+        _input.LosingFocus += TagArea_LosingFocus;
+        _selectedPanel.LosingFocus += TagArea_LosingFocus;
+        _suggestionsPanel.LosingFocus += TagArea_LosingFocus;
         Render();
     }
 
@@ -87,7 +97,7 @@ internal sealed class AppleTagEditor
             return;
         }
 
-        if (_input.Text.IndexOfAny([',', '，']) >= 0)
+        if (!_composing && _input.Text.IndexOfAny([',', '，']) >= 0)
         {
             TryCommitInput();
             return;
@@ -105,13 +115,48 @@ internal sealed class AppleTagEditor
 
     private void Input_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Enter)
+        if (_composing || e.Key != VirtualKey.Enter)
         {
             return;
         }
 
         e.Handled = true;
         TryCommitInput();
+    }
+
+    private void TagArea_LosingFocus(UIElement sender, LosingFocusEventArgs args)
+    {
+        if (!IsInTagArea(args.NewFocusedElement))
+        {
+            QueueCommitIfFocusLeft();
+        }
+    }
+
+    private void QueueCommitIfFocusLeft()
+    {
+        _input.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_composing && _input.XamlRoot is { } root && !IsInTagArea(FocusManager.GetFocusedElement(root)))
+            {
+                TryCommitInput();
+            }
+        });
+    }
+
+    private bool IsInTagArea(object? focusedElement)
+    {
+        var element = focusedElement as DependencyObject;
+        while (element is not null)
+        {
+            if (element == _input || element == _selectedPanel || element == _suggestionsPanel)
+            {
+                return true;
+            }
+
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        return false;
     }
 
     private void Render()
@@ -172,6 +217,7 @@ internal sealed class AppleTagEditor
             BorderThickness = new Thickness(0),
             Background = Tint(_accent),
             HorizontalAlignment = HorizontalAlignment.Left,
+            AllowFocusOnInteraction = false,
         };
         AutomationProperties.SetName(button, $"移除标签 {tag}");
         button.Click += (_, _) =>
@@ -209,6 +255,7 @@ internal sealed class AppleTagEditor
             Content = content,
             Style = (Style)Application.Current.Resources["TagSuggestionChipStyle"],
             HorizontalAlignment = HorizontalAlignment.Left,
+            AllowFocusOnInteraction = false,
         };
         AutomationProperties.SetName(button, $"选择已有标签 {tag}");
         button.Click += (_, _) =>
@@ -221,7 +268,7 @@ internal sealed class AppleTagEditor
             _updating = true;
             _input.Text = string.Empty;
             _updating = false;
-            _hint.Text = DefaultHint;
+            SetHint(DefaultHint);
             Render();
         };
         return button;

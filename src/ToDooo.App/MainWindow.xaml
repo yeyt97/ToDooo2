@@ -273,17 +273,12 @@
                                 Height="30"
                                 Background="{x:Bind helpers:Bind.TabBackground(ViewModel.IsAllListsSelected), Mode=OneWay}"
                                 CornerRadius="8">
-                                <Path
-                                    Width="16"
-                                    Height="16"
+                                <FontIcon
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
-                                    Data="M 4,4 L 4,2 L 15,2 L 15,12 L 13,12 M 2,5 L 12,5 L 12,15 L 2,15 Z M 4.5,8 L 9.5,8 M 4.5,11.5 L 9.5,11.5"
-                                    Stroke="{x:Bind helpers:Bind.TabForeground(ViewModel.IsAllListsSelected), Mode=OneWay}"
-                                    StrokeThickness="1.3"
-                                    StrokeLineJoin="Round"
-                                    StrokeStartLineCap="Round"
-                                    StrokeEndLineCap="Round" />
+                                    FontSize="14"
+                                    Foreground="{x:Bind helpers:Bind.TabForeground(ViewModel.IsAllListsSelected), Mode=OneWay}"
+                                    Glyph="&#xE8FD;" />
                             </Border>
                         </Button>
                         <ListView
