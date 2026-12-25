@@ -34,6 +34,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
+    private readonly WindowEdgeResize _edgeResize;
     private DesktopAcrylicController? _acrylic;
     private SystemBackdropConfiguration? _backdropConfig;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _saveTimer;
@@ -59,9 +60,9 @@ public sealed partial class StickyNoteWindow : Window
     private int _displayChangePassesRemaining;
     private int _observedDpi;
 
-    private bool _dragging;
-    private NativeMethods.POINT _dragStartCursor;
-    private NativeMethods.RECT _dragStartRect;
+    private bool _systemMoveInProgress;
+    private bool _windowMoved;
+    private bool IsMovingOrResizing => _systemMoveInProgress || _edgeResize.IsResizing;
 
     private bool _isTopDocked;
     private bool _isCollapsed;
@@ -104,11 +105,32 @@ public sealed partial class StickyNoteWindow : Window
         Root.Resources["TextControlForegroundPointerOver"] = _editorTextBrush;
         ThemePalette.ApplyTextControlPalette(Root.Resources);
         EditorBox.Foreground = _editorTextBrush;
+        EditorBox.AddHandler(UIElement.TappedEvent, new TappedEventHandler(EditorBox_Tapped), handledEventsToo: true);
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(_hwnd));
 
         ConfigureWindow();
+        _edgeResize = new WindowEdgeResize(Root, _hwnd,
+            () => (int)Math.Round(240 * NativeMethods.GetDpiForWindow(_hwnd) / 96.0),
+            () => (int)Math.Round(220 * NativeMethods.GetDpiForWindow(_hwnd) / 96.0));
+        _edgeResize.Resized += () => SaveNoteBounds(includeSize: true);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) =>
+        {
+            if (!_isCollapsed && !_systemMoveInProgress && _edgeResize.TryBegin(args))
+            {
+                CancelLeaveFade();
+                _slideTimer?.Stop();
+                _displayChangeTimer?.Stop();
+            }
+        }), handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, args) => _edgeResize.TryMove(args)),
+            handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, args) => _edgeResize.TryEnd(args)),
+            handledEventsToo: true);
+        Root.PointerCaptureLost += (_, args) => _edgeResize.OnCaptureLost(args);
+        Root.PointerCanceled += (_, args) => _edgeResize.OnCaptureLost(args);
+
         _observedDpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
         _minimizeProc = MinimizeWndProc;
         NativeMethods.SetWindowSubclass(_hwnd, _minimizeProc, (UIntPtr)1, IntPtr.Zero);
@@ -231,15 +253,19 @@ public sealed partial class StickyNoteWindow : Window
 
         if (_appWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.SetBorderAndTitleBar(true, false);
-            presenter.IsResizable = true;
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
             presenter.IsMaximizable = false;
             presenter.IsMinimizable = true;
             presenter.IsAlwaysOnTop = _note.Pinned;
         }
 
+        ExtendsContentIntoTitleBar = false;
+        WindowCaptionRegion.Register(_appWindow, Root, StickyDragRegion, WindowEdgeResize.Edge);
+
         // 无系统标题栏也需要最小化样式，快捷键才能走标准窗口命令。
         var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
+        style &= ~(NativeMethods.WS_THICKFRAME | NativeMethods.WS_CAPTION);
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE,
             new IntPtr(style | NativeMethods.WS_MINIMIZEBOX));
         var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
@@ -279,6 +305,9 @@ public sealed partial class StickyNoteWindow : Window
         var preference = NativeMethods.DWMWCP_ROUND;
         NativeMethods.DwmSetWindowAttribute(
             _hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+        var borderColor = NativeMethods.DWMWA_COLOR_NONE;
+        NativeMethods.DwmSetWindowAttribute(
+            _hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
     }
 
     private void RestoreIfMinimized()
@@ -300,6 +329,28 @@ public sealed partial class StickyNoteWindow : Window
         {
             TaskbarTab.RedirectIconicPosition(hwnd, lParam);
         }
+        else if (msg == NativeMethods.WM_ENTERSIZEMOVE)
+        {
+            _systemMoveInProgress = true;
+            _windowMoved = false;
+            _slideTimer?.Stop();
+            CancelLeaveFade();
+            _displayChangeTimer?.Stop();
+            _leaveTicks = 0;
+        }
+        else if (msg == NativeMethods.WM_MOVING)
+        {
+            _windowMoved = true;
+        }
+        else if (msg == NativeMethods.WM_EXITSIZEMOVE)
+        {
+            _systemMoveInProgress = false;
+            if (_windowMoved)
+            {
+                EvaluateTopDockAfterDrag();
+            }
+            SaveNoteBounds(includeSize: true);
+        }
         else if (msg == NativeMethods.WM_DPICHANGED)
         {
             var newDpi = (int)(wParam.ToInt64() & 0xFFFF);
@@ -310,8 +361,9 @@ public sealed partial class StickyNoteWindow : Window
                 var scale = newDpi / 96.0;
                 var width = Math.Max((int)Math.Round(240 * scale), (int)Math.Round(_note.Width * scale));
                 var height = Math.Max((int)Math.Round(220 * scale), (int)Math.Round(_note.Height * scale));
-                var left = current.Left + (current.Right - current.Left - width) / 2;
-                var top = current.Top + (current.Bottom - current.Top - height) / 2;
+                var suggested = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.RECT>(lParam);
+                var left = _systemMoveInProgress ? suggested.Left : current.Left + (current.Right - current.Left - width) / 2;
+                var top = _systemMoveInProgress ? suggested.Top : current.Top + (current.Bottom - current.Top - height) / 2;
                 NativeMethods.SetWindowPos(
                     _hwnd, IntPtr.Zero, left, top, width, height,
                     NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
@@ -378,8 +430,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void AdaptToDisplayChange()
     {
-        if (_closing || NativeMethods.IsIconic(_hwnd) || _dragging ||
-            Helpers.WindowDragHelper.IsTouchDragActive(_hwnd) ||
+        if (_closing || NativeMethods.IsIconic(_hwnd) || IsMovingOrResizing ||
             !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
@@ -579,7 +630,7 @@ public sealed partial class StickyNoteWindow : Window
     private void Root_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         // 拖拽中指针会临时离开窗口，收起/关闭时也不该再变淡；钉住的便签同样不淡。
-        if (!_settings.Current.AutoHide || _note.Pinned || _dragging || _isCollapsed || _closing)
+        if (!_settings.Current.AutoHide || _note.Pinned || IsMovingOrResizing || _isCollapsed || _closing)
         {
             return;
         }
@@ -605,7 +656,7 @@ public sealed partial class StickyNoteWindow : Window
             timer.Stop();
             _leaveFadeTimer = null;
             // 鼠标回来时 Root_PointerEntered 会取消这个计时器，能走到这里说明确实离开满 N 秒。
-            if (_settings.Current.AutoHide && !_note.Pinned && !_dragging && !_isCollapsed && !_closing)
+            if (_settings.Current.AutoHide && !_note.Pinned && !IsMovingOrResizing && !_isCollapsed && !_closing)
             {
                 AnimateNoteOpacity(FadedOpacity);
             }
@@ -737,6 +788,31 @@ public sealed partial class StickyNoteWindow : Window
     private void EditorBox_TextCompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) =>
         _editorComposing = false;
 
+    private void EditorBox_Tapped(object sender, TappedRoutedEventArgs args)
+    {
+        if (_editorComposing || EditorBox.SelectionLength != 0 || EditorBox.Text.Length == 0 ||
+            IsKeyDown(Windows.System.VirtualKey.Shift) || IsKeyDown(Windows.System.VirtualKey.Control) ||
+            VisualTreeHelper.GetChildrenCount(EditorBox) == 0 ||
+            VisualTreeHelper.GetChild(EditorBox, 0) is not FrameworkElement template ||
+            template.FindName("ContentElement") is not ScrollViewer { Content: UIElement textView })
+        {
+            return;
+        }
+
+        var position = args.GetPosition(textView);
+        var target = StickyCaret.FindCorrection(EditorBox.Text, EditorBox.SelectionStart, position.X, position.Y,
+            (index, trailing) =>
+            {
+                var edge = EditorBox.GetRectFromCharacterIndex(index, trailing);
+                return new StickyCaret.Edge(edge.X, edge.Y, edge.Height);
+            });
+        if (target is int indexToSelect)
+        {
+            EditorBox.Focus(FocusState.Pointer);
+            EditorBox.Select(indexToSelect, 0);
+        }
+    }
+
     private void EditorBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == Windows.System.VirtualKey.Tab && !_editorComposing &&
@@ -847,18 +923,35 @@ public sealed partial class StickyNoteWindow : Window
             return;
         }
 
-        if (args.DidPositionChange && !_isCollapsed && _slideTimer?.IsRunning != true)
+        if (!IsMovingOrResizing && (args.DidPositionChange || args.DidSizeChange))
         {
-            _note.X = sender.Position.X;
-            _note.Y = sender.Position.Y;
-            _store.SaveMeta(notify: false);
+            SaveNoteBounds(args.DidSizeChange);
+        }
+    }
+
+    private void SaveNoteBounds(bool includeSize)
+    {
+        var changed = false;
+        if (!_isCollapsed && _slideTimer?.IsRunning != true)
+        {
+            var position = _appWindow.Position;
+            changed = _note.X != position.X || _note.Y != position.Y;
+            _note.X = position.X;
+            _note.Y = position.Y;
         }
 
-        if (args.DidSizeChange)
+        if (includeSize)
         {
             var scale = Math.Max(1.0, NativeMethods.GetDpiForWindow(_hwnd) / 96.0);
-            _note.Width = Math.Max(240, (int)Math.Round(sender.Size.Width / scale));
-            _note.Height = Math.Max(220, (int)Math.Round(sender.Size.Height / scale));
+            var size = _appWindow.Size;
+            var width = Math.Max(240, (int)Math.Round(size.Width / scale));
+            var height = Math.Max(220, (int)Math.Round(size.Height / scale));
+            changed |= _note.Width != width || _note.Height != height;
+            _note.Width = width;
+            _note.Height = height;
+        }
+        if (changed)
+        {
             _store.SaveMeta(notify: false);
         }
     }
@@ -986,93 +1079,6 @@ public sealed partial class StickyNoteWindow : Window
         _onClosed(_note.Id);
     }
 
-    private void HeaderBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        _slideTimer?.Stop();
-        if (Helpers.WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
-        {
-            return;
-        }
-
-        if (!Helpers.WindowDragHelper.IsPrimaryPointerPressed((UIElement)sender, e) ||
-            !Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _dragStartCursor) ||
-            !NativeMethods.GetWindowRect(_hwnd, out _dragStartRect))
-        {
-            return;
-        }
-
-        _dragging = ((UIElement)sender).CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void HeaderBar_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e))
-        {
-            return;
-        }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        if (Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out var cursor))
-        {
-            NativeMethods.SetWindowPos(
-                _hwnd, IntPtr.Zero,
-                _dragStartRect.Left + cursor.X - _dragStartCursor.X,
-                _dragStartRect.Top + cursor.Y - _dragStartCursor.Y,
-                _dragStartRect.Right - _dragStartRect.Left,
-                _dragStartRect.Bottom - _dragStartRect.Top,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-        }
-
-        e.Handled = true;
-    }
-
-    private void HeaderBar_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (Helpers.WindowDragHelper.TryEndTouchDrag(_hwnd, e))
-        {
-            AdaptAfterDragIfDpiChanged();
-            EvaluateTopDockAfterDrag();
-            return;
-        }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        _dragging = false;
-        AdaptAfterDragIfDpiChanged();
-        ((UIElement)sender).ReleasePointerCapture(e.Pointer);
-        EvaluateTopDockAfterDrag();
-        e.Handled = true;
-    }
-
-    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
-    {
-        var wasDragging = _dragging;
-        _dragging = false;
-        Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
-        if (wasDragging)
-        {
-            AdaptAfterDragIfDpiChanged();
-            EvaluateTopDockAfterDrag();
-        }
-    }
-
-    private void AdaptAfterDragIfDpiChanged()
-    {
-        var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
-        if (dpi > 0 && _observedDpi > 0 && dpi != _observedDpi)
-        {
-            AdaptToDisplayChange();
-        }
-    }
-
     private void EvaluateTopDockAfterDrag()
     {
         if (_closing || !NativeMethods.GetWindowRect(_hwnd, out var rect))
@@ -1135,11 +1141,12 @@ public sealed partial class StickyNoteWindow : Window
         {
             presenter.IsAlwaysOnTop = _note.Pinned;
         }
+
     }
 
     private void DockPollTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (!_isTopDocked || _dragging || _closing || NativeMethods.IsIconic(_hwnd))
+        if (!_isTopDocked || IsMovingOrResizing || _closing || NativeMethods.IsIconic(_hwnd))
         {
             return;
         }
@@ -1214,7 +1221,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void SlideTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (_closing || _dragging || NativeMethods.IsIconic(_hwnd))
+        if (_closing || IsMovingOrResizing || NativeMethods.IsIconic(_hwnd))
         {
             sender.Stop();
             return;

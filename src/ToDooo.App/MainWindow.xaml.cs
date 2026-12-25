@@ -51,18 +51,12 @@ public sealed partial class MainWindow : Window
     private uint _taskbarCreatedMessage;
     private bool _started;
     private bool _exiting;
-    private bool _dragging;
+    private readonly WindowDragHelper _windowDrag = new();
     private TodoEditorDialog? _editor;
     private SubtaskEditorDialog? _subtaskEditor;
-    private NativeMethods.POINT _dragStartCursor;
-    private NativeMethods.RECT _dragStartRect;
-    private bool _dragMovePending;
-    private NativeMethods.POINT _dragPendingCursor;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _dragMoveTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _displayChangeTimer;
     private int _displayChangePassesRemaining;
     private int _observedDpi;
-    private readonly List<(IntPtr Hwnd, int OffsetX, int OffsetY)> _attachedFollowers = new();
 
     public MainWindow(TodoRepository repository, SettingsService settings, Notifier notifier,
         CalendarSyncService calendarSync)
@@ -357,8 +351,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_dockEdge != EdgeDock.None || _dragging || _resizeHit != 0 ||
-            WindowDragHelper.IsTouchDragActive(_hwnd))
+        if (_dockEdge != EdgeDock.None || _windowDrag.IsActive || _resizeHit != 0)
         {
             return;
         }
@@ -504,7 +497,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_dragging || _resizeHit != 0 || WindowDragHelper.IsTouchDragActive(_hwnd) ||
+        if (_windowDrag.IsActive || _resizeHit != 0 ||
             !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
@@ -614,14 +607,16 @@ public sealed partial class MainWindow : Window
             // 有系统尺寸边框：窗口外轮廓的圆角、边缘缩放都交给系统处理，
             // 无边框的 popup 窗口在 Win11 上不裁圆角、还会露出系统默认的白边。
             // XAML 侧圆角已对齐到 8，和系统圆角重合。
-            presenter.SetBorderAndTitleBar(true, false);
-            presenter.IsResizable = true;
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
             presenter.IsMaximizable = false;
             // 最小化交给自己的按钮：最小化期间临时借一个任务栏位置。
             presenter.IsMinimizable = true;
             presenter.PreferredMinimumWidth = 320;
             presenter.PreferredMinimumHeight = 360;
         }
+
+        ExtendsContentIntoTitleBar = false;
 
         Root.RequestedTheme = Appearance.ToElementTheme((ThemeMode)_settings.Current.ThemeMode);
         ThemePalette.Apply(Appearance.IsDark((ThemeMode)_settings.Current.ThemeMode), _settings.Current.WindowOpacity,
@@ -633,8 +628,9 @@ public sealed partial class MainWindow : Window
         exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
 
-        // 不再手动剥掉 WS_THICKFRAME：那会让上面的 IsResizable 失效、边缘拖不动。
         var style = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_STYLE).ToInt64();
+        style &= ~(NativeMethods.WS_THICKFRAME | NativeMethods.WS_DLGFRAME |
+            NativeMethods.WS_CAPTION | NativeMethods.WS_BORDER);
         NativeMethods.SetWindowLongPtr(
             _hwnd, NativeMethods.GWL_STYLE, new IntPtr(style | NativeMethods.WS_MINIMIZEBOX));
 
@@ -849,7 +845,7 @@ public sealed partial class MainWindow : Window
     /// <summary>DPI 变化（跨屏、改缩放）后的收尾：重算贴边状态、收进工作区并保存。</summary>
     private void OnDpiChanged()
     {
-        if (_hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
+        if (_windowDrag.IsActive || _hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(_hwnd, out var rect))
         {
             return;
         }
@@ -893,18 +889,12 @@ public sealed partial class MainWindow : Window
                     NativeMethods.SWP_NOACTIVATE);
             }
         }
-        else if (_dragging && NativeMethods.GetCursorPos(out var dragCursor))
-        {
-            // 拖过屏时物理尺寸变过，重设拖动基准，否则下一步会按旧尺寸跳一下。
-            _dragStartRect = rect;
-            _dragStartCursor = dragCursor;
-        }
         else if (_resizeHit != 0 && NativeMethods.GetCursorPos(out var resizeCursor))
         {
             _resizeStartRect = rect;
             _resizeStartCursor = resizeCursor;
         }
-        else if (!WindowDragHelper.IsTouchDragActive(_hwnd))
+        else
         {
             // 按保存的逻辑尺寸恢复到目标 DPI，再夹进目标屏工作区。
             var dpi = (int)NativeMethods.GetDpiForWindow(_hwnd);
@@ -924,7 +914,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        if (!_dragging && _resizeHit == 0)
+        if (_resizeHit == 0)
         {
             SavePosition(updateLogicalSize: false);
         }
@@ -1414,11 +1404,6 @@ public sealed partial class MainWindow : Window
 
                 break;
 
-            case NativeMethods.WM_NCHITTEST:
-                // 边框区域的命中不让系统接管：无边框窗口进系统缩放循环会卡住，
-                // 统一当客户区处理，边缘缩放交给 XAML 的 Root_PointerPressed。
-                return new IntPtr(NativeMethods.HTCLIENT);
-
             case NativeMethods.WM_WINDOWPOSCHANGING:
             {
                 var pos = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.WINDOWPOS>(lParam);
@@ -1459,6 +1444,7 @@ public sealed partial class MainWindow : Window
             case NativeMethods.WM_EXITSIZEMOVE:
                 _sizing = false;
                 SavePosition();
+                TryDockToEdge();
                 break;
 
             case NativeMethods.WM_DPICHANGED:
@@ -1471,7 +1457,13 @@ public sealed partial class MainWindow : Window
                 if (NativeMethods.GetWindowRect(_hwnd, out var current))
                 {
                     var size = PhysicalWindowSize(newDpi);
-                    if (_dockEdge == EdgeDock.None)
+                    if (_windowDrag.IsActive)
+                    {
+                        var (left, top) = _windowDrag.PositionAtDpi(newDpi);
+                        NativeMethods.SetWindowPos(_hwnd, IntPtr.Zero, left, top, size.Width, size.Height,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                    }
+                    else if (_dockEdge == EdgeDock.None)
                     {
                         // Windows 的建议矩形在 RDP 动态分辨率下可能沿用旧物理尺寸；
                         // 这里始终按用户逻辑尺寸重算，避免切回低 DPI 后窗口变成双倍大小。
@@ -1530,114 +1522,41 @@ public sealed partial class MainWindow : Window
         return NativeMethods.DefSubclassProc(hWnd, msg, wParam, lParam);
     }
 
-    private void DragRegion_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private void DragRegion_PointerPressed(object sender, PointerRoutedEventArgs args)
     {
-        // 缩放边缘优先，触摸拖动也不能先捕获指针。
-        if (EdgeHit(e.GetCurrentPoint(Root).Position) != 0)
+        if (_resizeHit != 0 || EdgeHit(args.GetCurrentPoint(Root).Position) != 0 ||
+            !_windowDrag.TryBegin(_hwnd, Root, DragRegion, args))
         {
             return;
         }
 
-        if (!WindowDragHelper.IsPrimaryPointerPressed(Root, e))
-        {
-            return;
-        }
-
+        CancelAutoHideFade();
+        CancelDockRetract();
+        CancelDockAnimation();
+        _displayChangeTimer?.Stop();
         ClearDragTopmost();
-        if (WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
-        {
-            _attachedFollowers.Clear();
-            return;
-        }
-
-        if (!WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _dragStartCursor) ||
-            !NativeMethods.GetWindowRect(_hwnd, out _dragStartRect))
-        {
-            return;
-        }
-
-        // 两个窗口互不捆绑：拖动待办窗口不再带动日历窗口。
-        _attachedFollowers.Clear();
-        _dragging = ((UIElement)sender).CapturePointer(e.Pointer);
-        e.Handled = true;
     }
 
-    private void DragRegion_PointerMoved(object sender, PointerRoutedEventArgs e)
+    private void DragRegion_PointerMoved(object sender, PointerRoutedEventArgs args) =>
+        _windowDrag.Move(Root, args);
+
+    private void DragRegion_PointerReleased(object sender, PointerRoutedEventArgs args)
     {
-        if (WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e, MoveWindowTo))
-        {
-            return;
-        }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        if (WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out var cursor))
-        {
-            _dragPendingCursor = cursor;
-            _dragMovePending = true;
-            if (_dragMoveTimer is null)
-            {
-                _dragMoveTimer = _dispatcher.CreateTimer();
-                _dragMoveTimer.Interval = TimeSpan.FromMilliseconds(16);
-                _dragMoveTimer.IsRepeating = true;
-                _dragMoveTimer.Tick += DragMoveTimer_Tick;
-            }
-
-            if (!_dragMoveTimer.IsRunning)
-            {
-                _dragMoveTimer.Start();
-            }
-        }
-
-        e.Handled = true;
-    }
-
-    private void DragRegion_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (WindowDragHelper.TryEndTouchDrag(_hwnd, e))
+        if (_windowDrag.End(DragRegion, Root, args))
         {
             AdaptAfterDragIfDpiChanged();
-            return;
+            SavePosition();
+            TryDockToEdge();
         }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        _dragging = false;
-        FlushPendingMouseDrag();
-        AdaptAfterDragIfDpiChanged();
-        _attachedFollowers.Clear();
-        ((UIElement)sender).ReleasePointerCapture(e.Pointer);
-        SavePosition();
-        TryDockToEdge();
-
-        e.Handled = true;
     }
 
-    private void DragRegion_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    private void DragRegion_PointerCaptureLost(object sender, PointerRoutedEventArgs args)
     {
-        var wasTouchDragging = WindowDragHelper.IsTouchDragActive(_hwnd);
-        WindowDragHelper.CancelTouchDrag(_hwnd);
-        StopMouseDragTimer();
-        if (!_dragging)
+        if (_windowDrag.End(DragRegion, Root, args, canceled: true))
         {
-            if (wasTouchDragging)
-            {
-                SavePosition();
-            }
-
-            return;
+            AdaptAfterDragIfDpiChanged();
+            SavePosition();
         }
-
-        _dragging = false;
-        AdaptAfterDragIfDpiChanged();
-        _attachedFollowers.Clear();
-        SavePosition();
     }
 
     private void AdaptAfterDragIfDpiChanged()
@@ -1666,100 +1585,4 @@ public sealed partial class MainWindow : Window
             _hwnd, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
-
-    private void DragMoveTimer_Tick(
-        Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        if (!_dragging)
-        {
-            sender.Stop();
-            _dragMovePending = false;
-            return;
-        }
-
-        if (!_dragMovePending)
-        {
-            return;
-        }
-
-        _dragMovePending = false;
-        MoveWindowTo(
-            _dragStartRect.Left + _dragPendingCursor.X - _dragStartCursor.X,
-            _dragStartRect.Top + _dragPendingCursor.Y - _dragStartCursor.Y);
-    }
-
-    private void FlushPendingMouseDrag()
-    {
-        if (_dragMovePending)
-        {
-            _dragMovePending = false;
-            MoveWindowTo(
-                _dragStartRect.Left + _dragPendingCursor.X - _dragStartCursor.X,
-                _dragStartRect.Top + _dragPendingCursor.Y - _dragStartCursor.Y);
-        }
-
-        StopMouseDragTimer();
-    }
-
-    private void StopMouseDragTimer()
-    {
-        _dragMovePending = false;
-        _dragMoveTimer?.Stop();
-    }
-
-    private void MoveWindowTo(int screenX, int screenY)
-    {
-        if (_attachedFollowers.Count == 0)
-        {
-            NativeMethods.SetWindowPos(
-                _hwnd, IntPtr.Zero,
-                screenX, screenY, 0, 0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
-                | NativeMethods.SWP_NOSENDCHANGING);
-            return;
-        }
-
-        var width = _dragStartRect.Right - _dragStartRect.Left;
-        var height = _dragStartRect.Bottom - _dragStartRect.Top;
-
-        var hdwp = NativeMethods.BeginDeferWindowPos(1 + _attachedFollowers.Count);
-        if (hdwp == IntPtr.Zero)
-        {
-            NativeMethods.SetWindowPos(
-                _hwnd, IntPtr.Zero,
-                screenX, screenY, 0, 0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
-                | NativeMethods.SWP_NOSENDCHANGING);
-            return;
-        }
-
-        hdwp = NativeMethods.DeferWindowPos(
-            hdwp, _hwnd, IntPtr.Zero,
-            screenX, screenY, width, height,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
-            | NativeMethods.SWP_NOSENDCHANGING);
-
-        foreach (var (subHwnd, offsetX, offsetY) in _attachedFollowers)
-        {
-            if (hdwp == IntPtr.Zero)
-            {
-                break;
-            }
-
-            if (NativeMethods.IsWindowVisible(subHwnd))
-            {
-                hdwp = NativeMethods.DeferWindowPos(
-                    hdwp, subHwnd, IntPtr.Zero,
-                    screenX + offsetX, screenY + offsetY, 0, 0,
-                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE
-                    | NativeMethods.SWP_NOSENDCHANGING);
-            }
-        }
-
-        if (hdwp != IntPtr.Zero)
-        {
-            NativeMethods.EndDeferWindowPos(hdwp);
-        }
-    }
-
 }

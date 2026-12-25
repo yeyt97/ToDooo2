@@ -33,6 +33,12 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (ViewModel.IsAllListsSelected && ViewModel.CloudTabs.Count > 0)
+        {
+            ShowAddListPicker(draft);
+            return;
+        }
+
         if (ViewModel.SelectedCloudListId.Length == 0)
         {
             OpenReminderSettings();
@@ -71,6 +77,27 @@ public sealed partial class MainWindow
                 }
             });
         }
+    }
+
+    private void ShowAddListPicker(string draft)
+    {
+        var picker = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight };
+        foreach (var tab in ViewModel.CloudTabs)
+        {
+            var list = new MenuFlyoutItem { Text = tab.Title };
+            list.Click += (_, _) =>
+            {
+                if (ViewModel.CloudTabs.Any(current => current.Id == tab.Id))
+                {
+                    SelectCloudTabWithTransition(tab);
+                    StartTabComposer(draft);
+                }
+            };
+            picker.Items.Add(list);
+        }
+
+        var anchor = ComposerHost.Visibility == Visibility.Visible ? FloatingAddButton : AllListsButton;
+        picker.ShowAt(anchor);
     }
 
     private void ComposerHost_SizeChanged(object sender, SizeChangedEventArgs args)

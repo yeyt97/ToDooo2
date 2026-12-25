@@ -62,7 +62,10 @@ public sealed partial class MainWindow
                 var end = Math.Max(a, b);
                 for (var i = start; i <= end; i++)
                 {
-                    _selectedTodoIds.Add(items[i].Id);
+                    if (items[i].ShowListCard)
+                    {
+                        _selectedTodoIds.Add(items[i].Id);
+                    }
                 }
             }
             else

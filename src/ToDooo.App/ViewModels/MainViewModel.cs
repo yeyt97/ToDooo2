@@ -41,6 +41,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Action<Action> _dispatch;
     private readonly Func<TimeSpan, Action, IDisposable> _scheduleRemoval;
     private string _selectedCloudListId = string.Empty;
+    private readonly Dictionary<string, int> _cloudTabPositions = new(StringComparer.Ordinal);
     private static readonly TimeSpan CompletedRemovalDelay = TimeSpan.FromSeconds(3);
 
     [ObservableProperty]
@@ -86,6 +87,8 @@ public sealed partial class MainViewModel : ObservableObject
     public bool GroupItemsByList { get; set; }
 
     public string SelectedCloudListId => _selectedCloudListId;
+
+    public bool IsAllListsSelected { get; private set => SetProperty(ref field, value); }
 
     public CloudListTab? SelectedCloudTab => CloudTabs.FirstOrDefault(tab => tab.Id == _selectedCloudListId);
 
@@ -162,9 +165,13 @@ public sealed partial class MainViewModel : ObservableObject
             .ThenBy(entry => entry.Index)
             .Select(entry => entry.Info)
             .ToList();
-        var selected = ordered.Any(info => info.Id == _selectedCloudListId)
-            ? _selectedCloudListId
-            : ordered.FirstOrDefault()?.Id ?? string.Empty;
+        var selected = string.Empty;
+        if (!IsAllListsSelected)
+        {
+            selected = ordered.Any(info => info.Id == _selectedCloudListId)
+                ? _selectedCloudListId
+                : ordered.FirstOrDefault()?.Id ?? string.Empty;
+        }
 
         var rebuild = CloudTabs.Count != ordered.Count;
         if (!rebuild)
@@ -216,7 +223,12 @@ public sealed partial class MainViewModel : ObservableObject
 
         OnPropertyChanged(nameof(SelectedCloudListColor));
 
-        if (TabbedListMode && selectionChanged)
+        if (rebuild)
+        {
+            UpdateCloudTabPositions();
+        }
+
+        if (TabbedListMode && (selectionChanged || (IsAllListsSelected && rebuild)))
         {
             ApplyFilter();
         }
@@ -233,7 +245,21 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        SetCloudListSelection(listId, allLists: false);
+    }
+
+    public void SelectAllCloudLists()
+    {
+        if (!IsAllListsSelected)
+        {
+            SetCloudListSelection(string.Empty, allLists: true);
+        }
+    }
+
+    private void SetCloudListSelection(string listId, bool allLists)
+    {
         _selectedCloudListId = listId;
+        IsAllListsSelected = allLists;
         OnPropertyChanged(nameof(SelectedCloudListId));
         OnPropertyChanged(nameof(SelectedCloudListColor));
         foreach (var tab in CloudTabs)
@@ -261,7 +287,21 @@ public sealed partial class MainViewModel : ObservableObject
         CloudTabs.Remove(dragged);
         var targetIndex = CloudTabs.IndexOf(target);
         CloudTabs.Insert(targetIndex + (after ? 1 : 0), dragged);
+        UpdateCloudTabPositions();
+        if (IsAllListsSelected)
+        {
+            ApplyFilter(incremental: true);
+        }
         return true;
+    }
+
+    private void UpdateCloudTabPositions()
+    {
+        _cloudTabPositions.Clear();
+        for (var index = 0; index < CloudTabs.Count; index++)
+        {
+            _cloudTabPositions[CloudTabs[index].Id] = index;
+        }
     }
 
     public void RestoreHiddenCloudLists(IEnumerable<string>? listIds)
@@ -389,7 +429,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool ShowEmptyAction => EmptyState switch
     {
         EmptyReason.Search => false,
-        EmptyReason.NoTodos => !TabbedListMode,
+        EmptyReason.NoTodos => !TabbedListMode || IsAllListsSelected,
         _ => true,
     };
 
@@ -1628,13 +1668,25 @@ public sealed partial class MainViewModel : ObservableObject
 
     private int CompareGroupedItems(TodoItem left, TodoItem right)
     {
-        var byList = left.CloudListRank.CompareTo(right.CloudListRank);
-        return byList != 0 ? byList : CompareItems(left, right);
+        if (!IsAllListsSelected)
+        {
+            var byRank = left.CloudListRank.CompareTo(right.CloudListRank);
+            return byRank != 0 ? byRank : CompareItems(left, right);
+        }
+
+        if (left.CloudListId == right.CloudListId)
+        {
+            return CompareItems(left, right);
+        }
+
+        var byTab = _cloudTabPositions.GetValueOrDefault(left.CloudListId, int.MaxValue)
+            .CompareTo(_cloudTabPositions.GetValueOrDefault(right.CloudListId, int.MaxValue));
+        return byTab != 0 ? byTab : string.CompareOrdinal(left.CloudListId, right.CloudListId);
     }
 
     private void UpdateListHeaders(List<TodoItem> visible)
     {
-        if (TabbedListMode)
+        if (!GroupItemsByList || (TabbedListMode && !IsAllListsSelected))
         {
             foreach (var item in visible)
             {
@@ -1644,19 +1696,6 @@ public sealed partial class MainViewModel : ObservableObject
                 item.ListGroupCountText = string.Empty;
             }
 
-            return;
-        }
-
-        foreach (var item in _all)
-        {
-            item.ShowListHeader = false;
-            item.ShowListCard = true;
-            item.ListGroupExpanded = true;
-            item.ListGroupCountText = string.Empty;
-        }
-
-        if (!GroupItemsByList)
-        {
             return;
         }
 
@@ -1675,16 +1714,12 @@ public sealed partial class MainViewModel : ObservableObject
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in visible)
         {
-            if (item.CloudListId.Length == 0)
-            {
-                continue;
-            }
-
-            var expanded = !_collapsedCloudListIds.Contains(item.CloudListId);
-            item.ShowListHeader = seen.Add(item.CloudListId);
+            var hasList = item.CloudListId.Length > 0;
+            var expanded = !hasList || _searchQuery.Length > 0 || !_collapsedCloudListIds.Contains(item.CloudListId);
+            item.ShowListHeader = hasList && seen.Add(item.CloudListId);
             item.ShowListCard = expanded;
             item.ListGroupExpanded = expanded;
-            item.ListGroupCountText = $"{counts[item.CloudListId]} 项";
+            item.ListGroupCountText = hasList ? $"{counts[item.CloudListId]} 项" : string.Empty;
         }
     }
 

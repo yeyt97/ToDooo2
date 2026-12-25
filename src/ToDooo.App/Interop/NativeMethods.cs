@@ -32,6 +32,7 @@ internal static class NativeMethods
     public const int MA_NOACTIVATE = 3;
     public const int WM_ENTERSIZEMOVE = 0x0231;
     public const int WM_EXITSIZEMOVE = 0x0232;
+    public const int WM_MOVING = 0x0216;
     public const int WM_SETTINGCHANGE = 0x001A;
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_DISPLAYCHANGE = 0x007E;
@@ -134,6 +135,27 @@ internal static class NativeMethods
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINTER_INFO
+    {
+        public uint PointerType;
+        public uint PointerId;
+        public uint FrameId;
+        public uint PointerFlags;
+        public IntPtr SourceDevice;
+        public IntPtr TargetWindow;
+        public POINT PixelLocation;
+        public POINT HimetricLocation;
+        public POINT PixelLocationRaw;
+        public POINT HimetricLocationRaw;
+        public uint Time;
+        public uint HistoryCount;
+        public int InputData;
+        public uint KeyStates;
+        public ulong PerformanceCount;
+        public uint ButtonChangeType;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -257,6 +279,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetPointerInfo(uint pointerId, out POINTER_INFO info);
 
     [DllImport("user32.dll")]
     public static extern bool ScreenToClient(IntPtr hWnd, ref POINT point);

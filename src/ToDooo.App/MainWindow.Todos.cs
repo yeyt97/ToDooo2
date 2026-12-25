@@ -16,6 +16,7 @@ using ToDooo.Models;
 using ToDooo.Services;
 using ToDooo.ViewModels;
 using ToDooo.Views;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI;
@@ -475,7 +476,8 @@ public sealed partial class MainWindow : Window
     private void TodoList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
         // 按起点区分主卡片和子任务，不用悬停状态全局关闭拖动。
-        if (_subtaskDragActive || _pressOnSubtask)
+        if (_subtaskDragActive || _pressOnSubtask ||
+            e.Items.FirstOrDefault() is not TodoItem { ShowListCard: true } dragged)
         {
             e.Cancel = true;
             return;
@@ -485,19 +487,24 @@ public sealed partial class MainWindow : Window
         _pendingCrossListTargetId = null;
         _pendingCrossListAfter = false;
         _pendingTabDropListId = null;
-        if (e.Items.FirstOrDefault() is TodoItem dragged)
-        {
-            _pendingDragItemId = dragged.Id;
-        }
+        _pendingDragItemId = dragged.Id;
+        e.Data.RequestedOperation = DataPackageOperation.Move;
 
-        if (_calendarExpanded && e.Items.FirstOrDefault() is TodoItem item)
+        if (_calendarExpanded)
         {
-            _calendarHostWindow?.Calendar.BeginExternalDrag(item, null, e.Data);
+            _calendarHostWindow?.Calendar.BeginExternalDrag(dragged, null, e.Data);
         }
     }
 
     private void TodoListItem_DragOver(object sender, DragEventArgs e)
     {
+        if (ViewModel.IsAllListsSelected && _pendingDragItemId is not null)
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            e.Handled = true;
+            return;
+        }
+
         if (sender is not FrameworkElement container || container.DataContext is not TodoItem target ||
             _pendingReorderSnapshot is null || !ViewModel.GroupItemsByList || _pendingDragItemId is not long draggedId)
         {
@@ -523,6 +530,13 @@ public sealed partial class MainWindow : Window
 
     private void TodoListItem_Drop(object sender, DragEventArgs e)
     {
+        if (ViewModel.IsAllListsSelected && _pendingDragItemId is not null)
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            e.Handled = true;
+            return;
+        }
+
         if (sender is not FrameworkElement container || container.DataContext is not TodoItem target ||
             _pendingReorderSnapshot is null || !ViewModel.GroupItemsByList || _pendingDragItemId is not long draggedId)
         {
@@ -564,6 +578,16 @@ public sealed partial class MainWindow : Window
         _settings.Save();
     }
 
+    private void TodoListGroup_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button { DataContext: TodoItem item })
+        {
+            ClearMultiSelection();
+            ViewModel.ToggleCloudListCollapsed(item.CloudListId);
+            PersistCollapsedCloudLists();
+        }
+    }
+
     private const string SubtaskDragKey = "ToDoooSubtask";
     private bool _subtaskDragActive;
     private bool _pressOnSubtask;
@@ -571,7 +595,7 @@ public sealed partial class MainWindow : Window
     private void UpdateTodoReorderAvailability()
     {
         var enabled = !_pressOnSubtask && !_subtaskDragActive;
-        TodoList.CanReorderItems = enabled;
+        TodoList.CanReorderItems = enabled && !ViewModel.IsAllListsSelected;
         TodoList.CanDragItems = enabled;
     }
 
@@ -1443,6 +1467,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (ViewModel.IsAllListsSelected)
+        {
+            return;
+        }
+
         if (crossListTargetId is long targetId && draggedId is long itemId &&
             args.DropResult != Windows.ApplicationModel.DataTransfer.DataPackageOperation.None)
         {
@@ -1495,15 +1524,12 @@ public sealed partial class MainWindow : Window
         }
 
         var ordered = ViewModel.Items.ToList();
-        if (!TryBeginCloudReorder())
+        if (ordered.SequenceEqual(previous) || !TryBeginCloudReorder())
         {
             return;
         }
 
-        if (!ordered.SequenceEqual(previous))
-        {
-            _quickUndoStack.Push(("拖动排序", () => _ = RestoreTodoReorderAsync(previous)));
-        }
+        _quickUndoStack.Push(("拖动排序", () => _ = RestoreTodoReorderAsync(previous)));
 
         DispatcherQueue.TryEnqueue(async () =>
         {

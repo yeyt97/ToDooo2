@@ -112,6 +112,11 @@
                 </Button>
             </StackPanel>
 
+            <Border
+                x:Name="CalendarDragRegion"
+                Grid.Column="1"
+                Background="Transparent" />
+
             <!--  日期切换 + 月/日 + 关闭：靠右  -->
             <StackPanel
                 x:Name="NavigationGroup"

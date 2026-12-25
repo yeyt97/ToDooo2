@@ -97,9 +97,25 @@ public sealed partial class MainWindow
         CommitTabAddDraft();
         ClearMultiSelection();
         ViewModel.SelectCloudList(tab.Id);
+        UpdateTodoReorderAvailability();
         UpdateListActions();
         CloudTabList.ScrollIntoView(tab);
         Motion.Enter(TodoContentHost, horizontal: 8 * direction);
+    }
+
+    private void AllListsButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (ViewModel.IsAllListsSelected)
+        {
+            return;
+        }
+
+        CommitTabAddDraft();
+        ClearMultiSelection();
+        ViewModel.SelectAllCloudLists();
+        UpdateTodoReorderAvailability();
+        UpdateListActions();
+        Motion.Enter(TodoContentHost, horizontal: -8);
     }
 
     private void CloudTabItem_ContextRequested(UIElement sender, ContextRequestedEventArgs args)

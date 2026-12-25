@@ -59,6 +59,7 @@ public sealed partial class MainWindow : Window
     private int _animHeight;
 
     private int _resizeHit;
+    private uint _resizePointerId;
     private NativeMethods.POINT _resizeStartCursor;
     private NativeMethods.RECT _resizeStartRect;
     private bool _resizeCalAttached;
@@ -69,6 +70,11 @@ public sealed partial class MainWindow : Window
     // 鼠标离开窗口时淡出，移回恢复；设置里没开就保持原样。
     private void Root_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        if (_windowDrag.IsActive)
+        {
+            return;
+        }
+
         CancelAutoHideFade();
         AnimateRootOpacity(1);
         UpdateResizeCursor(e.GetCurrentPoint(Root).Position);
@@ -78,6 +84,16 @@ public sealed partial class MainWindow : Window
 
     private void Root_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        if (_windowDrag.IsActive)
+        {
+            return;
+        }
+
+        if (_windowDrag.IsActive || _resizeHit != 0)
+        {
+            return;
+        }
+
         // 自动隐藏支持延迟：0 秒就是立刻变淡，N 秒则等 N 秒后再淡；期间移回就取消。
         if (_settings.Current.AutoHide && _dockEdge == EdgeDock.None)
         {
@@ -166,7 +182,7 @@ public sealed partial class MainWindow : Window
             CommitTabAddDraft();
         }
 
-        if (!e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed)
+        if (_windowDrag.IsActive || _resizeHit != 0 || !WindowDragHelper.IsPrimaryPointerPressed(Root, e))
         {
             return;
         }
@@ -178,7 +194,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!NativeMethods.GetCursorPos(out _resizeStartCursor) ||
+        if (!WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _resizeStartCursor) ||
             !NativeMethods.GetWindowRect(_hwnd, out _resizeStartRect))
         {
             return;
@@ -205,6 +221,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        _resizePointerId = e.Pointer.PointerId;
         _resizeHit = hit;
         UpdateResizeCursor(local);
         e.Handled = true;
@@ -212,15 +229,18 @@ public sealed partial class MainWindow : Window
 
     private void Root_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var local = e.GetCurrentPoint(Root).Position;
-
-        if (_resizeHit == 0)
+        if (_windowDrag.IsActive)
         {
-            UpdateResizeCursor(local);
             return;
         }
 
-        if (NativeMethods.GetCursorPos(out var cursor))
+        if (_resizeHit == 0)
+        {
+            UpdateResizeCursor(e.GetCurrentPoint(Root).Position);
+            return;
+        }
+
+        if (e.Pointer.PointerId == _resizePointerId && WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out var cursor))
         {
             var scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
             var minWidth = (int)Math.Round(320 * scale);
@@ -306,7 +326,7 @@ public sealed partial class MainWindow : Window
     private void Root_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         EndSubtaskPress(sender, e);
-        if (_resizeHit == 0)
+        if (_resizeHit == 0 || e.Pointer.PointerId != _resizePointerId)
         {
             return;
         }
@@ -327,7 +347,7 @@ public sealed partial class MainWindow : Window
 
     private void Root_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        if (_resizeHit == 0)
+        if (_resizeHit == 0 || e.Pointer.PointerId != _resizePointerId)
         {
             return;
         }
@@ -786,7 +806,7 @@ public sealed partial class MainWindow : Window
         if (_dockEdge == EdgeDock.None || _dockRetracted ||
             _editor is not null || _subtaskEditor is not null || _settingsWindow is not null ||
             _contextMenuOpen || _dialogOpen || _trayMenuOpen ||
-            _sizing || _resizeHit != 0 || _dragging)
+            _sizing || _resizeHit != 0 || _windowDrag.IsActive)
         {
             return;
         }
@@ -801,7 +821,7 @@ public sealed partial class MainWindow : Window
                 if (_dockRetracted || _dockEdge == EdgeDock.None ||
                     _editor is not null || _subtaskEditor is not null || _settingsWindow is not null ||
                     _contextMenuOpen || _dialogOpen || _trayMenuOpen ||
-                    _sizing || _resizeHit != 0 || _dragging)
+                    _sizing || _resizeHit != 0 || _windowDrag.IsActive)
                 {
                     return;
                 }

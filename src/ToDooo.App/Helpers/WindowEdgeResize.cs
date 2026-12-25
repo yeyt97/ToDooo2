@@ -14,7 +14,7 @@ namespace ToDooo.Helpers;
 /// </summary>
 internal sealed class WindowEdgeResize
 {
-    private const double Edge = 8;
+    public const double Edge = 8;
 
     private readonly CursorGrid _root;
     private readonly IntPtr _hwnd;
@@ -22,6 +22,7 @@ internal sealed class WindowEdgeResize
     private readonly Func<int> _minHeight;
 
     private int _hit;
+    private uint _pointerId;
     private NativeMethods.POINT _startCursor;
     private NativeMethods.RECT _startRect;
 
@@ -51,21 +52,22 @@ internal sealed class WindowEdgeResize
     /// <summary>指针在边缘上按下时接管缩放；返回 true 表示已处理，宿主不要再当拖动。</summary>
     public bool TryBegin(PointerRoutedEventArgs e)
     {
-        if (!e.GetCurrentPoint(_root).Properties.IsLeftButtonPressed)
+        if (IsResizing || !WindowDragHelper.IsPrimaryPointerPressed(_root, e))
         {
             return false;
         }
 
         var hit = EdgeHit(e.GetCurrentPoint(_root).Position);
         if (hit == 0 ||
-            !NativeMethods.GetCursorPos(out _startCursor) ||
-            !NativeMethods.GetWindowRect(_hwnd, out _startRect))
+            !WindowDragHelper.TryGetScreenPoint(_hwnd, _root, e, out _startCursor) ||
+            !NativeMethods.GetWindowRect(_hwnd, out _startRect) ||
+            !_root.CapturePointer(e.Pointer))
         {
             return false;
         }
 
         _hit = hit;
-        _root.CapturePointer(e.Pointer);
+        _pointerId = e.Pointer.PointerId;
         UpdateCursor(e);
         e.Handled = true;
         return true;
@@ -80,7 +82,8 @@ internal sealed class WindowEdgeResize
             return false;
         }
 
-        if (!NativeMethods.GetCursorPos(out var cursor))
+        if (e.Pointer.PointerId != _pointerId ||
+            !WindowDragHelper.TryGetScreenPoint(_hwnd, _root, e, out var cursor))
         {
             return true;
         }
@@ -124,7 +127,7 @@ internal sealed class WindowEdgeResize
     /// <summary>松开指针结束缩放；返回 true 表示这次是缩放的收尾。</summary>
     public bool TryEnd(PointerRoutedEventArgs e)
     {
-        if (_hit == 0)
+        if (_hit == 0 || e.Pointer.PointerId != _pointerId)
         {
             return false;
         }
@@ -137,6 +140,15 @@ internal sealed class WindowEdgeResize
     }
 
     public void Cancel() => _hit = 0;
+
+    public void OnCaptureLost(PointerRoutedEventArgs e)
+    {
+        if (IsResizing && e.Pointer.PointerId == _pointerId)
+        {
+            Cancel();
+            Resized?.Invoke();
+        }
+    }
 
     private int EdgeHit(Windows.Foundation.Point point)
     {

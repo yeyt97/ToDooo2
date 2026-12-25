@@ -98,6 +98,7 @@
             Height="44"
             Padding="18,0,10,0"
             Background="Transparent"
+            PointerCanceled="HeaderBar_PointerCaptureLost"
             PointerCaptureLost="HeaderBar_PointerCaptureLost"
             PointerMoved="HeaderBar_PointerMoved"
             PointerPressed="HeaderBar_PointerPressed"

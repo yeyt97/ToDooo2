@@ -112,9 +112,6 @@ public sealed partial class CalendarWindow : UserControl
     private readonly List<(DateTime Date, Border Cell, bool InScope)> _cells = new();
 
     public event EventHandler<PointerRoutedEventArgs>? HeaderDragPressed;
-    public event EventHandler<PointerRoutedEventArgs>? HeaderDragMoved;
-    public event EventHandler<PointerRoutedEventArgs>? HeaderDragReleased;
-    public event EventHandler<PointerRoutedEventArgs>? HeaderDragCaptureLost;
     public event EventHandler<bool>? RightPanelCollapsedChanged;
 
     /// <summary>宿主窗口是否处于置顶（贴边停靠时是）。日程弹窗要跟着置顶，否则会被日历盖住。</summary>
@@ -124,6 +121,8 @@ public sealed partial class CalendarWindow : UserControl
     public bool IsRightPanelCollapsed => _rightPanelCollapsed;
 
     public bool IsPreviewOpen => _previewOpen;
+
+    internal FrameworkElement WindowDragRegion => CalendarDragRegion;
 
     public double CurrentDrawerWidthLogical => _savedDrawerLogicalWidth;
 
@@ -4224,15 +4223,6 @@ public sealed partial class CalendarWindow : UserControl
 
         return null;
     }
-
-    private void HeaderBar_PointerMoved(object sender, PointerRoutedEventArgs e) =>
-        HeaderDragMoved?.Invoke(this, e);
-
-    private void HeaderBar_PointerReleased(object sender, PointerRoutedEventArgs e) =>
-        HeaderDragReleased?.Invoke(this, e);
-
-    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
-        HeaderDragCaptureLost?.Invoke(this, e);
 
     /// <summary>把时间取整到最近的 5 分钟，拖拽落点不需要秒级精度。</summary>
     private static TimeSpan RoundToFiveMinutes(TimeSpan time)

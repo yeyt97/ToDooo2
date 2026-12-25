@@ -18,6 +18,7 @@
         Drop="Root_Drop"
         MinWidth="360"
         MinHeight="360"
+        PointerCanceled="Root_PointerCaptureLost"
         PointerCaptureLost="Root_PointerCaptureLost"
         PointerEntered="Root_PointerEntered"
         PointerExited="Root_PointerExited">
@@ -116,6 +117,7 @@
                         Grid.Column="1"
                         Margin="4,0,0,0"
                         Background="Transparent"
+                        PointerCanceled="DragRegion_PointerCaptureLost"
                         PointerCaptureLost="DragRegion_PointerCaptureLost"
                         PointerMoved="DragRegion_PointerMoved"
                         PointerPressed="DragRegion_PointerPressed"
@@ -255,12 +257,38 @@
                         Grid.Row="0"
                         Margin="12,4,12,5">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <Button
+                            x:Name="AllListsButton"
+                            Margin="0,0,4,0"
+                            AutomationProperties.Name="全部待办"
+                            ToolTipService.ToolTip="全部待办"
+                            Style="{StaticResource FlatIconButtonStyle}"
+                            Click="AllListsButton_Click">
+                            <Border
+                                Width="30"
+                                Height="30"
+                                Background="{x:Bind helpers:Bind.TabBackground(ViewModel.IsAllListsSelected), Mode=OneWay}"
+                                CornerRadius="8">
+                                <Path
+                                    Width="16"
+                                    Height="16"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Data="M 4,4 L 4,2 L 15,2 L 15,12 L 13,12 M 2,5 L 12,5 L 12,15 L 2,15 Z M 4.5,8 L 9.5,8 M 4.5,11.5 L 9.5,11.5"
+                                    Stroke="{x:Bind helpers:Bind.TabForeground(ViewModel.IsAllListsSelected), Mode=OneWay}"
+                                    StrokeThickness="1.3"
+                                    StrokeLineJoin="Round"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round" />
+                            </Border>
+                        </Button>
                         <ListView
                             x:Name="CloudTabList"
-                            Grid.Column="0"
+                            Grid.Column="1"
                             Height="34"
                             PointerWheelChanged="CloudTabList_PointerWheelChanged"
                             Padding="0"
@@ -359,7 +387,7 @@
                         </ListView>
                         <Button
                             x:Name="SearchButton"
-                            Grid.Column="1"
+                            Grid.Column="2"
                             Margin="4,0,0,0"
                             AutomationProperties.Name="搜索"
                             ToolTipService.ToolTip="搜索 (Ctrl+F)"
@@ -432,8 +460,52 @@
                             ScrollViewer.VerticalScrollBarVisibility="Hidden">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:TodoItem">
+                                    <StackPanel>
+                                        <Button
+                                            Margin="0,7,0,2"
+                                            Padding="5,4"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            CornerRadius="6"
+                                            Click="TodoListGroup_Click"
+                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListHeader), Mode=OneWay}">
+                                            <Grid ColumnSpacing="7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse
+                                                    Width="7"
+                                                    Height="7"
+                                                    VerticalAlignment="Center"
+                                                    Fill="{x:Bind helpers:Bind.CloudListOrAccentBrush(CloudListColor), Mode=OneWay}" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind CloudListTitle, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextSecondaryBrush}"
+                                                    Text="{x:Bind ListGroupCountText, Mode=OneWay}" />
+                                                <FontIcon
+                                                    Grid.Column="3"
+                                                    FontSize="9"
+                                                    Foreground="{ThemeResource TextSecondaryBrush}"
+                                                    Glyph="{x:Bind helpers:Bind.GroupChevron(ListGroupExpanded), Mode=OneWay}" />
+                                            </Grid>
+                                        </Button>
                                     <Border
                                         Tag="TodoCard"
+                                        Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListCard), Mode=OneWay}"
                                         AllowDrop="True"
                                         DragOver="TodoListItem_DragOver"
                                         Drop="TodoListItem_Drop"
@@ -744,6 +816,7 @@
 
                                         </Grid>
                                     </Border>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>

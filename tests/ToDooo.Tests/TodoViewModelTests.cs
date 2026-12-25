@@ -789,6 +789,60 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void AllCloudLists_FollowsTabOrderAndKeepsSelectionAcrossReload()
+    {
+        _viewModel.GroupItemsByList = true;
+        _viewModel.SetTabbedListMode(true);
+        var tabs = new[]
+        {
+            new CloudListTabInfo("work", "工作", null, 0),
+            new CloudListTabInfo("life", "生活", null, 1),
+        };
+        _viewModel.ReplaceCloudTabs(tabs, new[] { "life", "work" });
+        var work = new TodoItem { Title = "工作", CloudListId = "work", CloudListTitle = "工作" };
+        var life = new TodoItem { Title = "生活", CloudListId = "life", CloudListTitle = "生活", CloudListRank = 1 };
+        _viewModel.AddItem(work);
+        _viewModel.AddItem(life);
+
+        _viewModel.SelectAllCloudLists();
+        Assert.Equal(new[] { life, work }, _viewModel.Items);
+        Assert.All(_viewModel.Items, item => Assert.True(item.ShowListHeader));
+        Assert.All(_viewModel.CloudTabs, tab => Assert.False(tab.IsSelected));
+
+        Assert.True(_viewModel.MoveCloudTab("work", "life", after: false));
+        Assert.Equal(new[] { work, life }, _viewModel.Items);
+        _viewModel.RestoreHiddenCloudLists(new[] { "life" });
+        _viewModel.ReplaceCloudTabs(new[] { tabs[0] }, null);
+        Assert.True(_viewModel.IsAllListsSelected);
+        Assert.Equal(new[] { work }, _viewModel.Items);
+        Assert.True(work.ShowListHeader);
+    }
+
+    [Fact]
+    public void AllCloudLists_SearchTemporarilyRevealsCollapsedCards()
+    {
+        _viewModel.GroupItemsByList = true;
+        _viewModel.SetTabbedListMode(true);
+        _viewModel.ReplaceCloudTabs(new[] { new CloudListTabInfo("life", "生活", null, 0) }, null);
+        var item = new TodoItem { Title = "牛奶", CloudListId = "life", CloudListTitle = "生活" };
+        _viewModel.AddItem(item);
+        _viewModel.SelectAllCloudLists();
+        _viewModel.ToggleCloudListCollapsed("life");
+        Assert.False(item.ShowListCard);
+
+        _viewModel.SetSearch("牛奶");
+        Assert.True(item.ShowListCard);
+        _viewModel.SetSearch(null);
+        Assert.False(item.ShowListCard);
+
+        _viewModel.SelectCloudList("life");
+        Assert.True(item.ShowListCard);
+        Assert.False(item.ShowListHeader);
+        _viewModel.SelectAllCloudLists();
+        Assert.False(item.ShowListCard);
+    }
+
+    [Fact]
     public void SelectCloudList_ReplacesVisibleItemsInOneReset()
     {
         for (var index = 0; index < 40; index++)

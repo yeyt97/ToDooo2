@@ -11,6 +11,7 @@
         x:Name="Root"
         Background="Transparent"
         KeyboardAcceleratorPlacementMode="Hidden"
+        PointerCanceled="Root_PointerCaptureLost"
         PointerCaptureLost="Root_PointerCaptureLost"
         PointerEntered="Root_PointerEntered"
         PointerExited="Root_PointerExited">

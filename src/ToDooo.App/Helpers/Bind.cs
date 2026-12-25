@@ -30,6 +30,8 @@ public static class Bind
     public static Brush TabForeground(bool selected) =>
         selected ? Palette("TextPrimaryBrush") : Palette("TextSecondaryBrush");
 
+    public static string GroupChevron(bool expanded) => expanded ? "\uE70D" : "\uE76C";
+
     public static Brush DueBrush(bool overdue) => overdue ? Palette("OverdueBrush") : Palette("TextSecondaryBrush");
 
     public static Visibility Visible(string? text) =>

@@ -267,6 +267,8 @@ public sealed partial class SettingsWindow : Window
             _hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
 
         ExtendsContentIntoTitleBar = false;
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(HeaderBar);
         HeaderBar.Padding = new Thickness(18, 0, 10, 0);
 
         // 边缘缩放手势：无边框窗口要自己判定命中的边。
@@ -796,76 +798,19 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private bool _dragging;
-    private NativeMethods.POINT _dragStartCursor;
-    private NativeMethods.RECT _dragStartRect;
+    private readonly WindowDragHelper _windowDrag = new();
 
-    private void HeaderBar_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (Helpers.WindowDragHelper.TryBeginTouchDrag(_hwnd, Root, (UIElement)sender, e))
-        {
-            return;
-        }
+    private void HeaderBar_PointerPressed(object sender, PointerRoutedEventArgs args) =>
+        _windowDrag.TryBegin(_hwnd, Root, (UIElement)sender, args);
 
-        if (!Helpers.WindowDragHelper.IsPrimaryPointerPressed((UIElement)sender, e) ||
-            !Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out _dragStartCursor) ||
-            !NativeMethods.GetWindowRect(_hwnd, out _dragStartRect))
-        {
-            return;
-        }
+    private void HeaderBar_PointerMoved(object sender, PointerRoutedEventArgs args) =>
+        _windowDrag.Move(Root, args);
 
-        _dragging = ((UIElement)sender).CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
+    private void HeaderBar_PointerReleased(object sender, PointerRoutedEventArgs args) =>
+        _windowDrag.End((UIElement)sender, Root, args);
 
-    private void HeaderBar_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (Helpers.WindowDragHelper.TryMoveTouchDrag(_hwnd, Root, e))
-        {
-            return;
-        }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        if (Helpers.WindowDragHelper.TryGetScreenPoint(_hwnd, Root, e, out var cursor))
-        {
-            NativeMethods.SetWindowPos(
-                _hwnd, IntPtr.Zero,
-                _dragStartRect.Left + cursor.X - _dragStartCursor.X,
-                _dragStartRect.Top + cursor.Y - _dragStartCursor.Y,
-                _dragStartRect.Right - _dragStartRect.Left,
-                _dragStartRect.Bottom - _dragStartRect.Top,
-                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
-        }
-
-        e.Handled = true;
-    }
-
-    private void HeaderBar_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (Helpers.WindowDragHelper.TryEndTouchDrag(_hwnd, e))
-        {
-            return;
-        }
-
-        if (!_dragging)
-        {
-            return;
-        }
-
-        _dragging = false;
-        ((UIElement)sender).ReleasePointerCapture(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
-    {
-        _dragging = false;
-        Helpers.WindowDragHelper.CancelTouchDrag(_hwnd);
-    }
+    private void HeaderBar_PointerCaptureLost(object sender, PointerRoutedEventArgs args) =>
+        _windowDrag.End((UIElement)sender, Root, args, canceled: true);
 
     private void MoveCenterOver(AppWindow? owner)
     {
