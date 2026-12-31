@@ -50,6 +50,8 @@
     <Compile Include="..\..\src\ToDooo.App\Services\ICloud\ReminderAutoSyncPolicy.cs" Link="Linked\Services\ICloud\ReminderAutoSyncPolicy.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\AppPaths.cs" Link="Linked\Services\AppPaths.cs" />
     <Compile Include="..\..\src\ToDooo.App\Services\AtomicFile.cs" Link="Linked\Services\AtomicFile.cs" />
+    <Compile Include="../../src/ToDooo.App/Services/ICloud/RemindersCore/*.cs" Exclude="../../src/ToDooo.App/Services/ICloud/RemindersCore/AssemblyInfo.cs" Link="Linked/RemindersCore/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../src/ToDooo.App/Services/ICloud/RemindersCore/Schema.sql" LogicalName="Reminders.Core.Schema.sql" />
     <Compile Include="..\..\src\ToDooo.App\Views\MonthWeekLayout.cs" Link="Linked\Views\MonthWeekLayout.cs" />
     <Compile Include="..\..\src\ToDooo.App\Views\CalendarMonthWindow.cs" Link="Linked\Views\CalendarMonthWindow.cs" />
   </ItemGroup>

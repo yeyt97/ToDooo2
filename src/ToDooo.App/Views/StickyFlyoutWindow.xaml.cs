@@ -33,7 +33,7 @@ public sealed partial class StickyFlyoutWindow : Window
     private readonly Func<string?, StickyNote> _onCreateNew;
     private readonly Action<StickyNote, bool> _onSetNoteVisible;
     private readonly Action<StickyNote> _onBringToFront;
-    private readonly Action<StickyNote> _onDelete;
+    private readonly Func<StickyNote, bool> _onDelete;
     private readonly Func<StickyNote, bool, StickyNote> _onRestoreDeleted;
     private readonly Action<StickyNote> _onColorChanged;
     private readonly Action<StickyNote> _onTogglePin;
@@ -97,7 +97,7 @@ public sealed partial class StickyFlyoutWindow : Window
         Func<string?, StickyNote> onCreateNew,
         Action<StickyNote, bool> onSetNoteVisible,
         Action<StickyNote> onBringToFront,
-        Action<StickyNote> onDelete,
+        Func<StickyNote, bool> onDelete,
         Func<StickyNote, bool, StickyNote> onRestoreDeleted,
         Action<StickyNote> onColorChanged,
         Action<StickyNote> onTogglePin,
@@ -540,7 +540,7 @@ public sealed partial class StickyFlyoutWindow : Window
                 Width = note.Width,
                 Height = note.Height,
             };
-            _onDelete(note);
+            if (!_onDelete(note)) return;
             ListPanel.Children.Remove(card);
             UpdateEmptyState();
             ShowUndoBanner(snapshot, wasOpen);
@@ -601,13 +601,19 @@ public sealed partial class StickyFlyoutWindow : Window
     {
         var snapshot = _lastDeletedSnapshot;
         var wasOpen = _lastDeletedWasOpen;
-        HideUndoBanner();
         if (snapshot is null)
         {
             return;
         }
 
-        var restored = _onRestoreDeleted(snapshot, wasOpen);
+        StickyNote restored;
+        try { restored = _onRestoreDeleted(snapshot, wasOpen); }
+        catch (System.IO.IOException)
+        {
+            UndoText.Text = "撤销失败，无法保存便签";
+            return;
+        }
+        HideUndoBanner();
         InsertNewCardSmoothly(restored);
     }
 

@@ -16,6 +16,29 @@ public class CalendarMonthWindowTests
         Assert.Equal(new DateTime(2026, 9, 14), start); // 11/1 所在周的周一往前 42 天
     }
 
+    [Theory]
+    [InlineData(476, 640)]
+    [InlineData(160, 800)]
+    public void JumpOffset_BringsTheLastWeekOfTheYearIntoView(double viewportHeight, double expectedOffset)
+    {
+        var date = new DateTime(2026, 12, 31);
+        var gridStart = CalendarMonthWindow.GridStartFor(date);
+
+        var offset = CalendarMonthWindow.JumpOffsetFor(gridStart, date, DayOfWeek.Monday, 76, 80, viewportHeight);
+
+        Assert.Equal(expectedOffset, offset);
+    }
+
+    [Fact]
+    public void JumpOffset_LeavesMonthPickerAtTheFirstWeek()
+    {
+        var gridStart = CalendarMonthWindow.GridStartFor(November2026, DayOfWeek.Sunday);
+
+        var offset = CalendarMonthWindow.JumpOffsetFor(gridStart, November2026, DayOfWeek.Sunday, 76, 80, 476);
+
+        Assert.Equal(480, offset);
+    }
+
     [Fact]
     public void Window_CoversTheWholeDefaultBuffer()
     {

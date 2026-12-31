@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -69,7 +70,6 @@ public sealed partial class CalendarWindow : UserControl
     private List<CalendarSource> _calendarSources = [];
     private bool _calendarSourcesRefreshing;
     private bool _calendarSourcesDirty;
-    private List<CloudListTabInfo> _todoListFilters = [];
     private bool _todoListFiltersDirty;
     private bool _filtersFlyoutOpen;
     private CancellationTokenSource? _syncCts;
@@ -155,6 +155,7 @@ public sealed partial class CalendarWindow : UserControl
         {
             _viewModel.Items.CollectionChanged -= OnItemsChanged;
             _viewModel.DataChanged -= OnViewModelDataChanged;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
         if (_calendarSync is not null)
@@ -193,6 +194,7 @@ public sealed partial class CalendarWindow : UserControl
 
         _viewModel.Items.CollectionChanged += OnItemsChanged;
         _viewModel.DataChanged += OnViewModelDataChanged;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         RefreshTodoListFiltersMenu();
         WireCountdownDrops();
         if (_calendarSync is not null)
@@ -949,43 +951,6 @@ public sealed partial class CalendarWindow : UserControl
 
     private void RefreshTodoListFiltersMenu()
     {
-        if (TodoListsMenuItem is null || _viewModel is null)
-        {
-            return;
-        }
-
-        var options = _viewModel.AllItems
-            .Where(item => item.CloudListId.Length > 0)
-            .GroupBy(item => item.CloudListId, StringComparer.Ordinal)
-            .Select(group =>
-            {
-                var first = group.First();
-                var title = string.IsNullOrWhiteSpace(first.CloudListTitle)
-                    ? "未命名列表"
-                    : first.CloudListTitle;
-                return new CloudListTabInfo(
-                    group.Key,
-                    title,
-                    first.CloudListColor,
-                    first.CloudListRank);
-            })
-            .OrderBy(option => option.Rank)
-            .ThenBy(option => option.Title, StringComparer.CurrentCulture)
-            .ToList();
-        var changed = options.Count != _todoListFilters.Count
-            || options.Zip(_todoListFilters).Any(pair =>
-                pair.First.Id != pair.Second.Id
-                || pair.First.Title != pair.Second.Title
-                || pair.First.Color != pair.Second.Color
-                || pair.First.Rank != pair.Second.Rank);
-        _todoListFilters = options;
-
-        if (!changed)
-        {
-            SyncTodoListFilterChecks();
-            return;
-        }
-
         if (_filtersFlyoutOpen)
         {
             _todoListFiltersDirty = true;
@@ -1002,8 +967,9 @@ public sealed partial class CalendarWindow : UserControl
             return;
         }
 
+        var options = _viewModel?.CloudLists ?? [];
         TodoListsMenuItem.Items.Clear();
-        if (_todoListFilters.Count == 0)
+        if (options.Count == 0)
         {
             TodoListsMenuItem.Items.Add(new MenuFlyoutItem
             {
@@ -1014,7 +980,7 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         var hidden = _settings?.Current.CalendarHiddenTodoListIds ?? [];
-        foreach (var option in _todoListFilters)
+        foreach (var option in options)
         {
             var item = new ToggleMenuFlyoutItem
             {
@@ -1263,14 +1229,20 @@ public sealed partial class CalendarWindow : UserControl
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        RefreshTodoListFiltersMenu();
         QueueRefreshIfVisible();
     }
 
     private void OnViewModelDataChanged(object? sender, EventArgs e)
     {
-        RefreshTodoListFiltersMenu();
         QueueRefreshIfVisible();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.CloudLists))
+        {
+            RefreshTodoListFiltersMenu();
+        }
     }
 
     private void QueueRefreshIfVisible()
@@ -1350,7 +1322,6 @@ public sealed partial class CalendarWindow : UserControl
 
         ApplyResponsiveMetrics(GetUiScale());
         UpdateViewModeVisuals();
-        RefreshTodoListFiltersMenu();
         if (Root.ActualWidth > 0 && Root.ActualHeight > 0)
         {
             _settleTimer?.Stop();
@@ -1388,7 +1359,6 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         _builtViewMode = _viewMode;
-        _pendingJumpDate = null;
         ShowSelectedDay(dated.TryGetValue(_selected, out var dayEntries) ? dayEntries : new List<CalendarEntry>());
 
     }
@@ -1722,9 +1692,9 @@ public sealed partial class CalendarWindow : UserControl
             ZoomMode = ZoomMode.Disabled,
             Content = monthScrollRoot,
         };
-        _activeScroll = scroll;
-        _activeScrollReady = false;
-
+        var jumpDate = _pendingJumpDate;
+        var gridStart = _monthGridStart;
+        var firstDayOfWeek = FirstDayOfWeek();
         var targetWeek = WeekStart(_month);
         var targetRow = Math.Clamp((int)Math.Round((targetWeek - _monthGridStart).TotalDays / 7.0), 0, Math.Max(0, _monthLoadedWeeks - 6));
         // Keep the same week (and fractional position within it) when row heights change.
@@ -1732,41 +1702,28 @@ public sealed partial class CalendarWindow : UserControl
             ? savedOffset / oldRowStride * _monthRowStride
             : targetRow * _monthRowStride;
         var selectedRow = (int)((WeekStart(_selected) - _monthGridStart).TotalDays / 7);
-        var revealSelection = keepSelectionVisible && _pendingJumpDate is null &&
+        var revealSelection = keepSelectionVisible && jumpDate is null &&
             selectedRow >= 0 && selectedRow < _monthLoadedWeeks;
         var selectedRowTop = selectedRow * _monthRowStride;
         _restoreScrollOffset = null;
 
-        var initialApplied = false;
-        var extendQueued = false;
-
-        scroll.LayoutUpdated += (_, _) =>
+        InitializeCalendarScroll(scroll, () =>
         {
-            if (initialApplied || !ReferenceEquals(_activeScroll, scroll) ||
-                scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
+            if (jumpDate is { } date)
             {
-                return;
+                return CalendarMonthWindow.JumpOffsetFor(
+                    gridStart, date, firstDayOfWeek, rowHeight, _monthRowStride, scroll.ViewportHeight);
             }
 
-            initialApplied = true;
-            _suppressScrollSync = true;
-            var offset = revealSelection
+            return revealSelection
                 ? OffsetToReveal(initialOffset, selectedRowTop, rowHeight, scroll.ViewportHeight)
                 : initialOffset;
-            scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _suppressScrollSync = false;
-                if (ReferenceEquals(_activeScroll, scroll))
-                {
-                    _activeScrollReady = true;
-                }
-            });
-        };
+        });
 
+        var extendQueued = false;
         scroll.ViewChanged += (_, args) =>
         {
-            if (!initialApplied || _suppressScrollSync || _monthRowStride <= 0 || !ReferenceEquals(_activeScroll, scroll))
+            if (!_activeScrollReady || _suppressScrollSync || _monthRowStride <= 0 || !ReferenceEquals(_activeScroll, scroll))
             {
                 return;
             }
@@ -1865,6 +1822,67 @@ public sealed partial class CalendarWindow : UserControl
         // If a card is taller than the viewport, keep at least its date header visible.
         var visibleHeight = Math.Min(height, viewport);
         return Math.Clamp(offset, top - (viewport - visibleHeight), top);
+    }
+
+    private void InitializeCalendarScroll(ScrollViewer scroll, Func<double> getOffset)
+    {
+        _activeScroll = scroll;
+        _activeScrollReady = false;
+        double? requestedOffset = null;
+
+        void Complete()
+        {
+            scroll.LayoutUpdated -= OnLayout;
+            scroll.ViewChanged -= OnPositioned;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(_activeScroll, scroll))
+                {
+                    _pendingJumpDate = null;
+                    _activeScrollReady = true;
+                }
+            });
+        }
+
+        void OnLayout(object? sender, object args)
+        {
+            if (!ReferenceEquals(_activeScroll, scroll))
+            {
+                Complete();
+                return;
+            }
+
+            if (scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
+            {
+                return;
+            }
+
+            var offset = Math.Clamp(getOffset(), 0, scroll.ScrollableHeight);
+            if (Math.Abs(scroll.VerticalOffset - offset) < 1)
+            {
+                Complete();
+            }
+            else if (requestedOffset != offset)
+            {
+                requestedOffset = offset;
+                if (!scroll.ChangeView(null, offset, null, disableAnimation: true))
+                {
+                    requestedOffset = null;
+                }
+            }
+        }
+
+        void OnPositioned(object? sender, ScrollViewerViewChangedEventArgs args)
+        {
+            if (!args.IsIntermediate && requestedOffset is { } offset &&
+                Math.Abs(scroll.VerticalOffset - offset) < 1)
+            {
+                Complete();
+            }
+        }
+
+        scroll.LayoutUpdated += OnLayout;
+        scroll.ViewChanged += OnPositioned;
     }
 
     private void BuildDayAgendaCells(Dictionary<DateTime, List<CalendarEntry>> dated, bool keepSelectionVisible)
@@ -2058,50 +2076,26 @@ public sealed partial class CalendarWindow : UserControl
             ZoomMode = ZoomMode.Disabled,
             Content = stream,
         };
-        _activeScroll = scroll;
-        _activeScrollReady = false;
         var savedOffset = _restoreScrollOffset;
         _restoreScrollOffset = null;
 
-        var initialApplied = false;
-        var extendQueued = false;
-
-        scroll.LayoutUpdated += (_, _) =>
+        InitializeCalendarScroll(scroll, () =>
         {
-            if (initialApplied || !ReferenceEquals(_activeScroll, scroll) ||
-                scroll.ExtentHeight <= 0 || scroll.ViewportHeight <= 0)
-            {
-                return;
-            }
-
-            initialApplied = true;
-            _suppressScrollSync = true;
             if (scrollTarget is not null && (keepSelectionVisible || savedOffset is null))
             {
                 var pt = scrollTarget.TransformToVisual(stream).TransformPoint(new Windows.Foundation.Point(0, 0));
-                var targetOffset = savedOffset is { } previous
+                return savedOffset is { } previous
                     ? OffsetToReveal(previous, pt.Y, scrollTarget.ActualHeight, scroll.ViewportHeight)
                     : pt.Y;
-                scroll.ChangeView(null, Math.Clamp(targetOffset, 0, scroll.ScrollableHeight), null, true);
-            }
-            else if (savedOffset is { } offset)
-            {
-                scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
             }
 
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _suppressScrollSync = false;
-                if (ReferenceEquals(_activeScroll, scroll))
-                {
-                    _activeScrollReady = true;
-                }
-            });
-        };
+            return savedOffset ?? 0;
+        });
 
+        var extendQueued = false;
         scroll.ViewChanged += (_, args) =>
         {
-            if (!initialApplied || _suppressScrollSync || _cells.Count == 0 || !ReferenceEquals(_activeScroll, scroll))
+            if (!_activeScrollReady || _suppressScrollSync || _cells.Count == 0 || !ReferenceEquals(_activeScroll, scroll))
             {
                 return;
             }
@@ -3781,7 +3775,7 @@ public sealed partial class CalendarWindow : UserControl
         }
 
         _month = _month.AddMonths(delta);
-        if (_activeScroll is { } scroll && _monthRowStride > 0)
+        if (_activeScrollReady && _activeScroll is { } scroll && _monthRowStride > 0)
         {
             var targetWeek = WeekStart(_month);
             var targetRow = (int)Math.Round((targetWeek - _monthGridStart).TotalDays / 7.0);
@@ -3803,7 +3797,7 @@ public sealed partial class CalendarWindow : UserControl
 
     private bool TrySmoothScrollToDate(DateTime date, bool animate = true)
     {
-        if (_activeScroll is not { } scroll || _activeScroll.Content is not FrameworkElement root)
+        if (!_activeScrollReady || _activeScroll is not { } scroll || scroll.Content is not FrameworkElement root)
         {
             return false;
         }
@@ -4004,8 +3998,10 @@ public sealed partial class CalendarWindow : UserControl
     {
         _selected = DateTime.Today;
         _month = new DateTime(_selected.Year, _selected.Month, 1);
+        _scrollMonthHintTimer?.Stop();
+        ScrollMonthHintPill.Visibility = Visibility.Collapsed;
         _restoreScrollOffset = null;
-        _pendingJumpDate = _viewMode == CalendarViewMode.Month ? _month : _selected;
+        _pendingJumpDate = _selected;
         Refresh();
     }
 

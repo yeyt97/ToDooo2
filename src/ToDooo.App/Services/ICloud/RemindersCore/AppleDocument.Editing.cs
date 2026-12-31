@@ -140,6 +140,8 @@ internal static partial class AppleDocument
             return result.ToArray();
         }
         public byte[] Blob(ulong field) => entries.SingleOrDefault(e => e.Tag == ((field << 3) | 2))?.Data ?? throw new InvalidDataException();
+        public bool Has(ulong field) => entries.Any(entry => entry.Tag >> 3 == field);
+        public bool Only(params ulong[] tags) => entries.All(entry => tags.Contains(entry.Tag));
         public WireMessage Message(ulong field) => Read(Blob(field));
         public List<WireMessage> Messages(ulong field) => entries.Where(e => e.Tag == ((field << 3) | 2)).Select(e => Read(e.Data)).ToList();
         public ulong Integer(ulong field) => Integers(field).SingleOrDefault();

@@ -8,6 +8,42 @@ internal sealed partial class Cache
 {
     public long PendingCount => Query("SELECT COUNT(*) AS n FROM outbox")[0].Number("n");
 
+    internal void RequeueLegacyBusyMoves() => Transaction(() =>
+    {
+        var candidates = Query("""
+            SELECT conflict.id, conflict.reminder_id, conflict.local_json, conflict.remote_json, raw.json AS cloud_json
+            FROM conflicts AS conflict
+            JOIN reminders AS local ON local.id=conflict.reminder_id AND local.dirty=1 AND local.deleted=0
+            JOIN lists AS destination ON destination.id=local.list_id AND destination.is_group=0
+            JOIN related_records AS raw ON raw.id=local.id AND raw.record_type='Reminder'
+            WHERE conflict.resolved=0
+              AND NOT EXISTS (SELECT 1 FROM outbox WHERE reminder_id=local.id)
+              AND NOT EXISTS (SELECT 1 FROM conflicts AS other WHERE other.reminder_id=local.id AND other.resolved=0 AND other.id<>conflict.id)
+            """);
+        foreach (var row in candidates)
+        {
+            if (!CloudKit.IsZoneBusy(J.Parse(row.Text("remote_json")).Text("serverErrorCode"))) continue;
+            var id = row!.Required("reminder_id");
+            var local = J.Parse(row.Text("local_json"));
+            var current = Reminder(id)!;
+            if (local.Text("list_id") is not { Length: > 0 } destination || destination != current.Text("list_id")
+                || local.Text("change_tag") is not { Length: > 0 } baseTag || baseTag != current.Text("change_tag")
+                || local.Text("modified") != current.Text("modified") || local.Flag("tags_edit") || local.Flag("recurrence_edit")
+                || current.Text("parent_id") is not null || EditFields.Any(field => !JsonNode.DeepEquals(local.Property(field), current[field])))
+                continue;
+
+            if (J.Parse(row.Text("cloud_json")) is not JsonObject record || record["fields"] is not JsonObject
+                || ICloudClient.ToReminder(record) is not { } cloud || cloud.Text("change_tag") != baseTag
+                || cloud.Text("list_id") is not { Length: > 0 } source || source == destination
+                || EditFields.Any(field => field is not ("list_id" or "recurrence") && !JsonNode.DeepEquals(current[field], cloud[field])))
+                continue;
+
+            Enqueue(id, "update", new JsonObject { ["list_id"] = destination }, baseTag);
+            Execute("UPDATE conflicts SET resolved=1 WHERE id=@p0", row.Number("id"));
+        }
+        return true;
+    });
+
     public JsonArray UnsyncedReminders()
     {
         lock (gate)

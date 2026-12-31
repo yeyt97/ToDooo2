@@ -34,6 +34,7 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
                 try
                 {
                     Progress("SyncProgressUploading", "Uploading queued changes...");
+                    cache.RequeueLegacyBusyMoves();
                     var push = await Recover(() => Push(deadline.Token), deadline.Token);
                     var needsFull = force || cache.Meta("sync_cursor") is null || cache.Meta("cloudkit_read_protocol") != ReadProtocolVersion;
                     var pull = await Recover(() => Pull(needsFull, deadline.Token), deadline.Token);
@@ -45,9 +46,11 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
                     }
                     // An edit can arrive while the download is retrying. Let the
                     // next pass upload it unless the queue is actually blocked.
-                    if (push.Number("pushed") == 0 && cache.PendingCount > 0 && cache.NextUpload(0) is null)
+                    if (cache.PendingCount > 0 && cache.NextUpload(0) is null)
                     {
-                        emit("sync_warning", new CoreException("DEPENDENCY_PENDING", "Some subtasks are waiting for their parent tasks to sync. Review unsynced changes in Settings.").WithPresentation("ErrorSubtaskUploadAwaitingParent").Body);
+                        var warning = cache.NextUpload(0, includeDeferred: true) is not null ? CloudKit.ZoneBusy("")
+                            : new CoreException("DEPENDENCY_PENDING", "Some subtasks are waiting for their parent tasks to sync. Review unsynced changes in Settings.").WithPresentation("ErrorSubtaskUploadAwaitingParent");
+                        emit("sync_warning", warning.Body);
                         return new JsonObject { ["push"] = push, ["pull"] = pull };
                     }
                     if (Interlocked.Read(ref requested) == generation && cache.Pending(1).Count == 0)
@@ -192,7 +195,7 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
             var local = cache.Reminder(id) ?? new(); var remote = J.Parse(ex.Detail) ?? new JsonObject();
             local["recurrence_edit"] = payload.ContainsKey("recurrence");
             local["tags_edit"] = item.Text("op") is "tag" or "tags";
-            if (remote["recordName"] is not null)
+            if (remote["recordName"] is not null && remote["fields"] is JsonObject)
             {
                 var tagRecords = remote["tag_records"]?.DeepClone();
                 remote = ICloudClient.ToReminder(remote) ?? remote;
@@ -215,11 +218,13 @@ internal sealed class SyncEngine(Cache cache, ICloudClient client, SemaphoreSlim
         }
         catch (CoreException ex)
         {
-            cache.Execute("UPDATE outbox SET attempts=attempts+1,last_error=@p0 WHERE seq=@p1", ex.Message, seq); emit("push_failed", new JsonObject { ["reminder_id"] = id, ["error"] = ex.Body });
+            var retryAt = ex.ZoneBusyRetryAfterSeconds is { } wait
+                ? DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(wait, 5, 86400)).ToUnixTimeMilliseconds() : 0;
+            cache.Execute("UPDATE outbox SET attempts=attempts+1,last_error=@p0,retry_at=@p1 WHERE seq=@p2", ex.Message, retryAt, seq); emit("push_failed", new JsonObject { ["reminder_id"] = id, ["error"] = ex.Body });
             // A record rejection is local to this queued change. Preserve
             // it and its dependent edits, and continue other reminders.
             // Authentication and transport errors still abort/recover.
-            if (ex.Code is not ("OPERATION_REJECTED" or "BAD_REQUEST")) throw;
+            if (retryAt == 0 && ex.Code is not ("OPERATION_REJECTED" or "BAD_REQUEST")) throw;
             return new UploadOutcome(0, 0, true, ex);
         }
     }

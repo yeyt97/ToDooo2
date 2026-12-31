@@ -22,7 +22,6 @@ public sealed partial class MainWindow
     private void RefreshCloudTabs()
     {
         var lists = new List<CloudListTabInfo>();
-        var rank = 0;
         foreach (var list in AppleRepository.Lists.OfType<JsonObject>())
         {
             if (list["is_group"]?.GetValue<bool>() == true)
@@ -36,18 +35,12 @@ public sealed partial class MainWindow
                 continue;
             }
 
-            var currentRank = rank++;
-            if (ViewModel.HiddenCloudListIds.Contains(id, StringComparer.Ordinal))
-            {
-                continue;
-            }
-
             var title = AppleTodoRepository.Text(list, "title");
             lists.Add(new CloudListTabInfo(
                 id,
-                title.Length == 0 ? "未命名列表" : title,
+                string.IsNullOrWhiteSpace(title) ? "未命名列表" : title,
                 AppleTodoRepository.Text(list, "color_hex"),
-                currentRank));
+                lists.Count));
         }
 
         ViewModel.ReplaceCloudTabs(lists, _settings.Current.TodoTabOrder);

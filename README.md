@@ -49,6 +49,7 @@ ToDooo2 is a lightweight Windows 11 desktop client that rebuilds the Apple Remin
 - Separate coloured note windows with pin-on-top, font size, opacity, auto-retract at the top edge, and restoration of the notes that were open last time.
 - In sticky-note page mode, the add button sits in the bottom-right corner as a circular plus in the current note colour.
 - Clicking an already-open note in the sticky-note manager brings that window to the front and flashes it once in its own colour so you can find it.
+- Sticky notes are stored locally and do not sync with iCloud.
 
 ### Settings and notifications
 

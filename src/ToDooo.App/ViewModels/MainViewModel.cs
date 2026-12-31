@@ -74,7 +74,14 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<TodoItem> Items { get; } = new BulkObservableCollection<TodoItem>();
 
+    private readonly BulkObservableCollection<object> _groupedRows = new();
+    private bool _showGroupedRows;
+
+    public IEnumerable<object> TodoRows => _showGroupedRows ? _groupedRows : Items;
+
     public ObservableCollection<CloudListTab> CloudTabs { get; } = new();
+
+    public IReadOnlyList<CloudListTabInfo> CloudLists { get; private set; } = [];
 
     public IReadOnlyList<string> KnownAppleTags => _repository.GetAppleTags();
 
@@ -147,6 +154,12 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void ReplaceCloudTabs(IReadOnlyList<CloudListTabInfo> lists, IReadOnlyList<string>? savedOrder)
     {
+        if (!CloudLists.SequenceEqual(lists))
+        {
+            CloudLists = Array.AsReadOnly(lists.ToArray());
+            OnPropertyChanged(nameof(CloudLists));
+        }
+
         var order = new Dictionary<string, int>(StringComparer.Ordinal);
         if (savedOrder is not null)
         {
@@ -159,7 +172,8 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        var ordered = lists
+        var ordered = CloudLists
+            .Where(info => !_hiddenCloudListIds.Contains(info.Id))
             .Select((info, index) => (Info: info, Index: index))
             .OrderBy(entry => order.TryGetValue(entry.Info.Id, out var position) ? position : int.MaxValue)
             .ThenBy(entry => entry.Index)
@@ -385,6 +399,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsEmpty => Items.Count == 0;
 
+    public bool ShowEmptyState => IsEmpty && (!_showGroupedRows || _groupedRows.Count == 0);
+
     public enum EmptyReason
     {
         NoTodos,
@@ -513,6 +529,7 @@ public sealed partial class MainViewModel : ObservableObject
         _all.Clear();
         _all.AddRange(merged);
         ApplyFilter(incremental: true);
+        NotifyDataChanged();
     }
 
     public void Add(string title)
@@ -665,7 +682,6 @@ public sealed partial class MainViewModel : ObservableObject
         if (done && wasVisible && !Matches(item))
         {
             KeepCompletedVisibleBriefly(item);
-            UpdateListHeaders(Items.ToList());
             RefreshCounts();
             NotifyDataChanged();
             return;
@@ -682,7 +698,6 @@ public sealed partial class MainViewModel : ObservableObject
             SyncVisible(item);
         }
 
-        UpdateListHeaders(Items.ToList());
         RefreshCounts();
         NotifyDataChanged();
     }
@@ -1654,11 +1669,9 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        UpdateListHeaders(visible);
-
         if (incremental)
         {
-            ReconcileVisible(visible);
+            ReconcileVisible(Items, visible);
         }
         else
         {
@@ -1667,7 +1680,7 @@ public sealed partial class MainViewModel : ObservableObject
             ((BulkObservableCollection<TodoItem>)Items).ReplaceAll(visible);
         }
 
-        RefreshCounts();
+        RefreshCounts(rebuildRows: !incremental);
     }
 
     private int CompareGroupedItems(TodoItem left, TodoItem right)
@@ -1688,71 +1701,109 @@ public sealed partial class MainViewModel : ObservableObject
         return byTab != 0 ? byTab : string.CompareOrdinal(left.CloudListId, right.CloudListId);
     }
 
-    private void UpdateListHeaders(List<TodoItem> visible)
+    private void UpdateTodoRows(bool rebuildRows)
     {
         if (!GroupItemsByList || (TabbedListMode && !IsAllListsSelected))
         {
-            foreach (var item in visible)
+            foreach (var item in Items)
             {
-                item.ShowListHeader = false;
                 item.ShowListCard = true;
-                item.ListGroupExpanded = true;
-                item.ListGroupCountText = string.Empty;
             }
 
+            if (_showGroupedRows)
+            {
+                _showGroupedRows = false;
+                OnPropertyChanged(nameof(TodoRows));
+                _groupedRows.Clear();
+            }
             return;
         }
 
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var item in visible)
+        var previousHeaders = _groupedRows.OfType<CloudListGroupHeader>().ToDictionary(header => header.Id, StringComparer.Ordinal);
+        var groups = Items.ToLookup(item => item.CloudListId, StringComparer.Ordinal);
+        var rows = new List<object>(Items.Count + CloudTabs.Count);
+        var rendered = new HashSet<string>(StringComparer.Ordinal);
+        var searching = _searchQuery.Length > 0;
+
+        void AddGroup(string id, string title, string? color, IEnumerable<TodoItem> tasks)
         {
-            if (item.CloudListId.Length == 0)
+            var items = tasks.ToList();
+            var expanded = id.Length == 0 || searching || !_collapsedCloudListIds.Contains(id);
+            if (id.Length > 0 && (items.Count != 0 || !searching))
             {
-                continue;
+                var header = previousHeaders.GetValueOrDefault(id) ?? new CloudListGroupHeader(id);
+                header.Title = title;
+                header.Color = color;
+                header.Count = items.Count;
+                header.IsExpanded = expanded;
+                rows.Add(header);
             }
 
-            counts.TryGetValue(item.CloudListId, out var count);
-            counts[item.CloudListId] = count + 1;
+            foreach (var item in items)
+            {
+                item.ShowListCard = expanded;
+                rows.Add(item);
+            }
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in visible)
+        if (IsAllListsSelected)
         {
-            var hasList = item.CloudListId.Length > 0;
-            var expanded = !hasList || _searchQuery.Length > 0 || !_collapsedCloudListIds.Contains(item.CloudListId);
-            item.ShowListHeader = hasList && seen.Add(item.CloudListId);
-            item.ShowListCard = expanded;
-            item.ListGroupExpanded = expanded;
-            item.ListGroupCountText = hasList ? $"{counts[item.CloudListId]} 项" : string.Empty;
+            foreach (var tab in CloudTabs)
+            {
+                if (_hiddenCloudListIds.Contains(tab.Id) || !rendered.Add(tab.Id)) continue;
+                AddGroup(tab.Id, tab.Title, tab.Color, groups[tab.Id]);
+            }
+        }
+
+        foreach (var group in groups)
+        {
+            if (!rendered.Add(group.Key)) continue;
+            var first = group.First();
+            AddGroup(group.Key, first.CloudListTitle, first.CloudListColor, group);
+        }
+
+        if (rebuildRows && !_groupedRows.SequenceEqual(rows))
+        {
+            _groupedRows.ReplaceAll(rows);
+        }
+        else
+        {
+            ReconcileVisible(_groupedRows, rows);
+        }
+
+        if (!_showGroupedRows)
+        {
+            _showGroupedRows = true;
+            OnPropertyChanged(nameof(TodoRows));
         }
     }
 
-    private void ReconcileVisible(List<TodoItem> visible)
+    private static void ReconcileVisible<T>(ObservableCollection<T> items, IReadOnlyList<T> visible) where T : class
     {
         var wanted = visible.ToHashSet();
-        for (var index = Items.Count - 1; index >= 0; index--)
+        for (var index = items.Count - 1; index >= 0; index--)
         {
-            if (!wanted.Contains(Items[index]))
+            if (!wanted.Contains(items[index]))
             {
-                Items.RemoveAt(index);
+                items.RemoveAt(index);
             }
         }
 
         for (var index = 0; index < visible.Count; index++)
         {
-            if (index < Items.Count && ReferenceEquals(Items[index], visible[index]))
+            if (index < items.Count && ReferenceEquals(items[index], visible[index]))
             {
                 continue;
             }
 
-            var oldIndex = Items.IndexOf(visible[index]);
+            var oldIndex = items.IndexOf(visible[index]);
             if (oldIndex >= 0)
             {
-                Items.Move(oldIndex, index);
+                items.Move(oldIndex, index);
             }
             else
             {
-                Items.Insert(index, visible[index]);
+                items.Insert(index, visible[index]);
             }
         }
     }
@@ -1785,8 +1836,6 @@ public sealed partial class MainViewModel : ObservableObject
         {
             MoveVisibleItem(item, index);
         }
-
-        UpdateListHeaders(Items.ToList());
     }
 
     private void MoveVisibleItem(TodoItem item, int currentIndex)
@@ -1820,8 +1869,9 @@ public sealed partial class MainViewModel : ObservableObject
         return excludingIndex is { } lastExcluded ? Items.Count - 1 : Items.Count;
     }
 
-    private void RefreshCounts()
+    private void RefreshCounts(bool rebuildRows = false)
     {
+        UpdateTodoRows(rebuildRows);
         var active = 0;
         var important = 0;
         var now = Clock();
@@ -1848,6 +1898,7 @@ public sealed partial class MainViewModel : ObservableObject
             tab.Count = pendingByList.GetValueOrDefault(tab.Id);
         }
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(ShowFloatingAdd));
         OnPropertyChanged(nameof(ShowEmptyAction));
         OnPropertyChanged(nameof(EmptyActionText));

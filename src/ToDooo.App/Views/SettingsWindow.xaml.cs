@@ -270,9 +270,7 @@ public sealed partial class SettingsWindow : Window
             _hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
 
         ExtendsContentIntoTitleBar = false;
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(HeaderBar);
-        HeaderBar.Padding = new Thickness(18, 0, 10, 0);
+        WindowCaptionRegion.Register(_appWindow, Root, HeaderDragRegion);
 
         // 边缘缩放手势：无边框窗口要自己判定命中的边。
         Root.AddHandler(

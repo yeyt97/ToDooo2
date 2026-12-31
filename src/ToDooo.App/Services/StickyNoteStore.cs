@@ -57,33 +57,40 @@ public sealed class StickyNoteStore
         note.UpdatedAt = DateTimeOffset.Now;
         var saved = WriteNoteFile(note);
         SaveMeta();
-        NotesChanged?.Invoke();
         return saved;
     }
 
-    public void SaveMeta(bool notify = true)
+    public bool SaveMeta(bool notify = true)
     {
         Directory.CreateDirectory(_notesDir);
         if (!AtomicFile.WriteAllText(_metaPath, JsonSerializer.Serialize(_notes, JsonOptions)))
         {
             SaveFailed?.Invoke();
+            return false;
         }
 
         if (notify)
         {
             NotesChanged?.Invoke();
         }
+        return true;
     }
 
-    public void Delete(string id)
+    public bool Delete(string id)
     {
         var note = Find(id);
         if (note is null)
         {
-            return;
+            return false;
         }
 
-        _notes.Remove(note);
+        var index = _notes.IndexOf(note);
+        _notes.RemoveAt(index);
+        if (!SaveMeta(notify: false))
+        {
+            _notes.Insert(index, note);
+            return false;
+        }
         try
         {
             var path = Path.Combine(_notesDir, note.FileName);
@@ -97,8 +104,8 @@ public sealed class StickyNoteStore
             // 文件已不存在或被占用时忽略
         }
 
-        SaveMeta();
         NotesChanged?.Invoke();
+        return true;
     }
 
     private void Load()

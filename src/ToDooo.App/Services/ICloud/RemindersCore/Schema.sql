@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, reminder_id TEXT NOT NULL,
   op TEXT NOT NULL, payload TEXT NOT NULL, base_tag TEXT,
   created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT
+  last_error TEXT, retry_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_reminder_seq ON outbox(reminder_id,seq);
 CREATE TABLE IF NOT EXISTS conflicts (

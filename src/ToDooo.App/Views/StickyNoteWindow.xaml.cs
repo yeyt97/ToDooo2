@@ -29,7 +29,7 @@ public sealed partial class StickyNoteWindow : Window
     private readonly Action<StickyNote> _onCreateNew;
     private readonly Action _onOpenManager;
     private readonly Action<string, string> _onConvertToTodo;
-    private readonly Action<StickyNote> _onDelete;
+    private readonly Func<StickyNote, bool> _onDelete;
     private readonly Action<string> _onClosed;
 
     private readonly IntPtr _hwnd;
@@ -85,7 +85,7 @@ public sealed partial class StickyNoteWindow : Window
         Action<StickyNote> onCreateNew,
         Action onOpenManager,
         Action<string, string> onConvertToTodo,
-        Action<StickyNote> onDelete,
+        Func<StickyNote, bool> onDelete,
         Action<string> onClosed)
     {
         _note = note;
@@ -845,6 +845,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void EditorBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (string.Equals(EditorBox.Text, _note.Content, StringComparison.Ordinal)) return;
         _note.Content = EditorBox.Text;
         _dirty = true;
         UpdateWordCount();
@@ -871,10 +872,9 @@ public sealed partial class StickyNoteWindow : Window
             return;
         }
 
-        _dirty = false;
-
         // 写盘成功才说「已保存」：之前是无条件报成功，磁盘满时会骗用户。
         var saved = _store.SaveContent(_note);
+        _dirty = !saved;
         if (!_closing)
         {
             ShowStatus(saved ? "已保存" : "保存失败");
@@ -1010,10 +1010,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void DeleteNote_Click(object sender, RoutedEventArgs e)
     {
-        _closing = true;
-        _saveTimer?.Stop();
         _onDelete(_note);
-        Close();
     }
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e)
@@ -1027,12 +1024,7 @@ public sealed partial class StickyNoteWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(EditorBox.Text))
-        {
-            DeleteNote_Click(sender, e);
-            return;
-        }
-
+        if (string.IsNullOrWhiteSpace(EditorBox.Text) && _onDelete(_note)) return;
         _note.Visible = false;
         _store.SaveMeta();
         Close();

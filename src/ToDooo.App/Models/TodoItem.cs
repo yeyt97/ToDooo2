@@ -150,16 +150,7 @@ public partial class TodoItem : ObservableObject
     public int CloudListRank { get; set; }
 
     [ObservableProperty]
-    private bool showListHeader;
-
-    [ObservableProperty]
     private bool showListCard = true;
-
-    [ObservableProperty]
-    private bool listGroupExpanded = true;
-
-    [ObservableProperty]
-    private string listGroupCountText = string.Empty;
 
     [ObservableProperty]
     private bool isSelected;

@@ -580,10 +580,10 @@ public sealed partial class MainWindow : Window
 
     private void TodoListGroup_Click(object sender, RoutedEventArgs args)
     {
-        if (sender is Button { DataContext: TodoItem item })
+        if (sender is Button { DataContext: CloudListGroupHeader { HasItems: true } header })
         {
             ClearMultiSelection();
-            ViewModel.ToggleCloudListCollapsed(item.CloudListId);
+            ViewModel.ToggleCloudListCollapsed(header.Id);
             PersistCollapsedCloudLists();
         }
     }

@@ -26,6 +26,8 @@ internal sealed partial class Cache : IDisposable
         if (!columns.Contains("parent_id"))
             Execute("UPDATE reminders SET parent_id=(SELECT json_extract(json,'$.fields.ParentReminder.value.recordName') FROM related_records WHERE related_records.id=reminders.id)");
         Execute("CREATE INDEX IF NOT EXISTS idx_reminders_parent ON reminders(parent_id)");
+        if (!Query("PRAGMA table_info(outbox)").Any(row => row.Text("name") == "retry_at"))
+            Execute("ALTER TABLE outbox ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0");
         if (Meta("schema_version") != "3" && Settings.Number("sync_minutes") == 10)
             SetSettings(new() { ["sync_minutes"] = 1 });
         SetMeta("schema_version", "3");
@@ -300,7 +302,12 @@ internal sealed partial class Cache : IDisposable
     public JsonArray Pending(int limit = 100) => Query("SELECT * FROM outbox ORDER BY seq LIMIT @p0", limit);
     // Keep edits to a single reminder in order, while allowing another reminder
     // past an earlier rejected upload. Successful creates may remap queued IDs.
-    public JsonNode? NextUpload(long afterSeq) => Query("SELECT * FROM outbox AS next WHERE seq>@p0 AND NOT EXISTS (SELECT 1 FROM outbox AS earlier WHERE earlier.reminder_id=next.reminder_id AND earlier.seq<next.seq) AND NOT EXISTS (SELECT 1 FROM outbox AS parent WHERE next.op='create' AND parent.seq<next.seq AND parent.reminder_id=json_extract(next.payload,'$.parent_id')) ORDER BY seq LIMIT 1", afterSeq).FirstOrDefault();
+    public JsonNode? NextUpload(long afterSeq, bool includeDeferred = false) => Query("""
+        SELECT * FROM outbox AS next WHERE seq>@p0 AND retry_at<=@p1
+          AND NOT EXISTS (SELECT 1 FROM outbox AS earlier WHERE earlier.reminder_id=next.reminder_id AND earlier.seq<next.seq)
+          AND NOT EXISTS (SELECT 1 FROM outbox AS parent WHERE next.op='create' AND parent.seq<next.seq AND parent.reminder_id=json_extract(next.payload,'$.parent_id'))
+        ORDER BY seq LIMIT 1
+        """, afterSeq, includeDeferred ? long.MaxValue : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).FirstOrDefault();
     public void Acknowledge(long seq, string id, string? tag) => Transaction(() => { Execute("DELETE FROM outbox WHERE seq=@p0", seq); Execute("UPDATE outbox SET base_tag=@p0 WHERE reminder_id=@p1 AND seq>@p2", tag, id, seq); Execute("UPDATE reminders SET change_tag=@p0,dirty=EXISTS(SELECT 1 FROM outbox WHERE reminder_id=@p1) WHERE id=@p1", tag, id); return true; });
     public string ResolveId(string id) => Meta("id_alias:" + id) ?? id;
     public void ReplaceId(string oldId, string newId) => Transaction(() =>

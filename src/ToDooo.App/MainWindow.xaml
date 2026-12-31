@@ -450,54 +450,11 @@
                             CanReorderItems="True"
                             DragItemsCompleted="TodoList_DragItemsCompleted"
                             DragItemsStarting="TodoList_DragItemsStarting"
-                            ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
+                            ItemsSource="{x:Bind ViewModel.TodoRows, Mode=OneWay}"
                             SelectionMode="None"
                             ScrollViewer.VerticalScrollBarVisibility="Hidden">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="models:TodoItem">
-                                    <StackPanel>
-                                        <Button
-                                            Margin="0,7,0,2"
-                                            Padding="5,4"
-                                            HorizontalAlignment="Stretch"
-                                            HorizontalContentAlignment="Stretch"
-                                            Background="Transparent"
-                                            BorderThickness="0"
-                                            CornerRadius="6"
-                                            Click="TodoListGroup_Click"
-                                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListHeader), Mode=OneWay}">
-                                            <Grid ColumnSpacing="7">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Ellipse
-                                                    Width="7"
-                                                    Height="7"
-                                                    VerticalAlignment="Center"
-                                                    Fill="{x:Bind helpers:Bind.CloudListOrAccentBrush(CloudListColor), Mode=OneWay}" />
-                                                <TextBlock
-                                                    Grid.Column="1"
-                                                    VerticalAlignment="Center"
-                                                    FontSize="12"
-                                                    FontWeight="SemiBold"
-                                                    Text="{x:Bind CloudListTitle, Mode=OneWay}"
-                                                    TextTrimming="CharacterEllipsis" />
-                                                <TextBlock
-                                                    Grid.Column="2"
-                                                    VerticalAlignment="Center"
-                                                    FontSize="11"
-                                                    Foreground="{ThemeResource TextSecondaryBrush}"
-                                                    Text="{x:Bind ListGroupCountText, Mode=OneWay}" />
-                                                <FontIcon
-                                                    Grid.Column="3"
-                                                    FontSize="9"
-                                                    Foreground="{ThemeResource TextSecondaryBrush}"
-                                                    Glyph="{x:Bind helpers:Bind.GroupChevron(ListGroupExpanded), Mode=OneWay}" />
-                                            </Grid>
-                                        </Button>
+                            <ListView.Resources>
+                                <DataTemplate x:Key="TodoCardTemplate" x:DataType="models:TodoItem">
                                     <Border
                                         Tag="TodoCard"
                                         Visibility="{x:Bind helpers:Bind.VisibleWhen(ShowListCard), Mode=OneWay}"
@@ -811,9 +768,59 @@
 
                                         </Grid>
                                     </Border>
-                                    </StackPanel>
                                 </DataTemplate>
-                            </ListView.ItemTemplate>
+                                <DataTemplate x:Key="TodoGroupHeaderTemplate" x:DataType="models:CloudListGroupHeader">
+                                    <Button
+                                        Margin="0,7,0,2"
+                                        Padding="5,4"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="6"
+                                        Click="TodoListGroup_Click"
+                                        IsHitTestVisible="{x:Bind HasItems, Mode=OneWay}"
+                                        IsTabStop="{x:Bind HasItems, Mode=OneWay}">
+                                        <Grid ColumnSpacing="7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="9" />
+                                            </Grid.ColumnDefinitions>
+                                            <Ellipse
+                                                Width="7"
+                                                Height="7"
+                                                VerticalAlignment="Center"
+                                                Fill="{x:Bind helpers:Bind.CloudListOrAccentBrush(Color), Mode=OneWay}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Text="{x:Bind Title, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                                Text="{x:Bind CountText, Mode=OneWay}" />
+                                            <FontIcon
+                                                Grid.Column="3"
+                                                FontSize="9"
+                                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                                Glyph="{x:Bind helpers:Bind.GroupChevron(IsExpanded), Mode=OneWay}"
+                                                Visibility="{x:Bind helpers:Bind.VisibleWhen(HasItems), Mode=OneWay}" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ListView.Resources>
+                            <ListView.ItemTemplateSelector>
+                                <controls:TodoRowTemplateSelector
+                                    CardTemplate="{StaticResource TodoCardTemplate}"
+                                    HeaderTemplate="{StaticResource TodoGroupHeaderTemplate}" />
+                            </ListView.ItemTemplateSelector>
                         </ListView>
 
                         <StackPanel
@@ -821,7 +828,7 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Spacing="6"
-                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.IsEmpty), Mode=OneWay}">
+                            Visibility="{x:Bind helpers:Bind.VisibleWhen(ViewModel.ShowEmptyState), Mode=OneWay}">
                             <TextBlock
                                 Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}"
                                 FontSize="14"

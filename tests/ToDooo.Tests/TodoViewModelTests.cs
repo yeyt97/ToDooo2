@@ -724,6 +724,28 @@ public sealed class TodoViewModelTests : IDisposable
     }
 
     [Fact]
+    public void ReloadInPlace_NotifiesCalendarOfTaskChangesWithoutChangingVisibleCollection()
+    {
+        var original = new TodoItem { Title = "云端事项", DueAt = new DateTime(2026, 12, 21, 10, 0, 0) };
+        _viewModel.AddItem(original);
+        var updated = _repository.GetAll().Single();
+        updated.DueAt = original.DueAt!.Value.AddDays(1);
+        _repository.Update(updated);
+
+        var collectionChanges = 0;
+        var dataChanges = 0;
+        _viewModel.Items.CollectionChanged += (_, _) => collectionChanges++;
+        _viewModel.DataChanged += (_, _) => dataChanges++;
+
+        _viewModel.ReloadInPlace();
+
+        Assert.Equal(0, collectionChanges);
+        Assert.Equal(1, dataChanges);
+        Assert.Same(original, _viewModel.Items.Single());
+        Assert.Equal(updated.DueAt, original.DueAt);
+    }
+
+    [Fact]
     public void GroupedItems_ShowOneHeaderAndVisibleCountPerList()
     {
         _viewModel.AddItem(new TodoItem
@@ -751,13 +773,11 @@ public sealed class TodoViewModelTests : IDisposable
         _viewModel.GroupItemsByList = true;
         _viewModel.RefreshCardVisuals();
 
-        var work = _viewModel.Items.Where(item => item.CloudListId == "work").ToList();
-        var life = _viewModel.Items.Single(item => item.CloudListId == "life");
-        Assert.Single(work, item => item.ShowListHeader);
-        Assert.True(life.ShowListHeader);
+        var headers = _viewModel.TodoRows.OfType<CloudListGroupHeader>();
+        Assert.Collection(headers,
+            work => Assert.Equal(("work", "2 项"), (work.Id, work.CountText)),
+            life => Assert.Equal(("life", "1 项"), (life.Id, life.CountText)));
         Assert.All(_viewModel.Items, item => Assert.True(item.ShowListCard));
-        Assert.All(work, item => Assert.Equal("2 项", item.ListGroupCountText));
-        Assert.Equal("1 项", life.ListGroupCountText);
     }
 
     [Fact]
@@ -779,17 +799,16 @@ public sealed class TodoViewModelTests : IDisposable
         _viewModel.GroupItemsByList = true;
         _viewModel.RefreshCardVisuals();
         var changes = 0;
-        _viewModel.Items.CollectionChanged += (_, _) => changes++;
+        Assert.IsAssignableFrom<INotifyCollectionChanged>(_viewModel.TodoRows).CollectionChanged += (_, _) => changes++;
 
         Assert.True(_viewModel.ToggleCloudListCollapsed("work"));
 
         var work = _viewModel.Items.Single(item => item.CloudListId == "work");
         var life = _viewModel.Items.Single(item => item.CloudListId == "life");
+        var workHeader = _viewModel.TodoRows.OfType<CloudListGroupHeader>().Single(header => header.Id == "work");
         Assert.Equal(0, changes);
-        Assert.True(work.ShowListHeader);
         Assert.False(work.ShowListCard);
-        Assert.False(work.ListGroupExpanded);
-        Assert.True(life.ShowListHeader);
+        Assert.False(workHeader.IsExpanded);
         Assert.True(life.ShowListCard);
         Assert.Equal(new[] { "work" }, _viewModel.CollapsedCloudListIds);
 
@@ -801,11 +820,11 @@ public sealed class TodoViewModelTests : IDisposable
         });
 
         var workItems = _viewModel.Items.Where(item => item.CloudListId == "work").ToList();
-        Assert.Single(workItems, item => item.ShowListHeader);
         Assert.All(workItems, item => Assert.False(item.ShowListCard));
-        Assert.All(workItems, item => Assert.Equal("2 项", item.ListGroupCountText));
+        Assert.Equal("2 项", workHeader.CountText);
 
         Assert.False(_viewModel.ToggleCloudListCollapsed("work"));
+        Assert.True(workHeader.IsExpanded);
         Assert.All(workItems, item => Assert.True(item.ShowListCard));
     }
 
@@ -831,7 +850,7 @@ public sealed class TodoViewModelTests : IDisposable
 
         Assert.Equal(new[] { "life", "work" }, _viewModel.CloudTabs.Select(tab => tab.Id));
         Assert.Equal(new[] { life }, _viewModel.Items);
-        Assert.All(_viewModel.Items, item => Assert.False(item.ShowListHeader));
+        Assert.Same(_viewModel.Items, _viewModel.TodoRows);
         Assert.All(_viewModel.Items, item => Assert.True(item.ShowListCard));
 
         _viewModel.SelectCloudList("work");
@@ -859,16 +878,137 @@ public sealed class TodoViewModelTests : IDisposable
 
         _viewModel.SelectAllCloudLists();
         Assert.Equal(new[] { life, work }, _viewModel.Items);
-        Assert.All(_viewModel.Items, item => Assert.True(item.ShowListHeader));
+        Assert.Equal(new[] { "life", "work" }, _viewModel.TodoRows.OfType<CloudListGroupHeader>().Select(header => header.Id));
         Assert.All(_viewModel.CloudTabs, tab => Assert.False(tab.IsSelected));
 
         Assert.True(_viewModel.MoveCloudTab("work", "life", after: false));
         Assert.Equal(new[] { work, life }, _viewModel.Items);
+        Assert.Equal(new[] { "work", "life" }, _viewModel.TodoRows.OfType<CloudListGroupHeader>().Select(header => header.Id));
         _viewModel.RestoreHiddenCloudLists(new[] { "life" });
         _viewModel.ReplaceCloudTabs(new[] { tabs[0] }, null);
         Assert.True(_viewModel.IsAllListsSelected);
         Assert.Equal(new[] { work }, _viewModel.Items);
-        Assert.True(work.ShowListHeader);
+        Assert.Equal("work", Assert.Single(_viewModel.TodoRows.OfType<CloudListGroupHeader>()).Id);
+    }
+
+    [Fact]
+    public void AllCloudLists_ShowsEmptyListInTabOrder()
+    {
+        _viewModel.GroupItemsByList = true;
+        _viewModel.SetTabbedListMode(true);
+        _viewModel.ReplaceCloudTabs(
+        [
+            new("work", "工作", "#FFCC00", 0),
+            new("personal", "个人", "#FF2D55", 1),
+            new("ai", "AI添加", "#5856D6", 2),
+        ], ["work", "ai", "personal"]);
+        var work = new TodoItem { Title = "写周报", CloudListId = "work" };
+        var personal = new TodoItem { Title = "买牛奶", CloudListId = "personal" };
+        _viewModel.AddItem(work);
+        _viewModel.AddItem(personal);
+
+        _viewModel.SelectAllCloudLists();
+
+        Assert.Collection(_viewModel.TodoRows,
+            row => Assert.Equal("工作", Assert.IsType<CloudListGroupHeader>(row).Title),
+            row => Assert.Same(work, row),
+            row =>
+            {
+                var header = Assert.IsType<CloudListGroupHeader>(row);
+                Assert.Equal(("AI添加", "0 项", "#5856D6"), (header.Title, header.CountText, header.Color));
+            },
+            row => Assert.Equal("个人", Assert.IsType<CloudListGroupHeader>(row).Title),
+            row => Assert.Same(personal, row));
+
+        _viewModel.SetSearch("买牛奶");
+        Assert.Equal("personal", Assert.Single(_viewModel.TodoRows.OfType<CloudListGroupHeader>()).Id);
+        _viewModel.SetSearch(null);
+
+        _viewModel.RestoreHiddenCloudLists(["ai"]);
+        Assert.Equal(new[] { "work", "personal" }, _viewModel.TodoRows.OfType<CloudListGroupHeader>().Select(header => header.Id));
+
+        _viewModel.RestoreHiddenCloudLists(null);
+        Assert.Equal(new[] { "work", "ai", "personal" }, _viewModel.TodoRows.OfType<CloudListGroupHeader>().Select(header => header.Id));
+    }
+
+    [Fact]
+    public void AllCloudLists_KeepsHeaderWhenFirstTaskIsAddedOrLastTaskDeleted()
+    {
+        _viewModel.GroupItemsByList = true;
+        _viewModel.SetTabbedListMode(true);
+        _viewModel.ReplaceCloudTabs([new("ai", "AI添加", "#5856D6", 0)], null);
+        _viewModel.SelectAllCloudLists();
+
+        var header = Assert.IsType<CloudListGroupHeader>(Assert.Single(_viewModel.TodoRows));
+        Assert.False(header.HasItems);
+        Assert.False(_viewModel.ShowEmptyState);
+
+        var item = new TodoItem { Title = "测试任务", CloudListId = "ai" };
+        _viewModel.AddItem(item);
+        Assert.Equal<object>([header, item], _viewModel.TodoRows);
+        Assert.True(header.HasItems);
+        Assert.Equal("1 项", header.CountText);
+
+        _viewModel.Delete(item);
+        Assert.Same(header, Assert.Single(_viewModel.TodoRows));
+        Assert.False(header.HasItems);
+        Assert.Equal("0 项", header.CountText);
+
+        _viewModel.SetSearch("找不到的待办");
+        Assert.Empty(_viewModel.TodoRows);
+        Assert.True(_viewModel.ShowEmptyState);
+    }
+
+    [Fact]
+    public void CloudLists_IncludeEmptyAndMainWindowHiddenLists()
+    {
+        CloudListTabInfo[] directory =
+        [
+            new("work", "工作", "#FFCC00", 0),
+            new("empty", "AI添加", "#5856D6", 1),
+            new("personal", "个人", "#FF2D55", 2),
+        ];
+        _viewModel.AddItem(new TodoItem { Title = "会议", CloudListId = "work" });
+        _viewModel.AddItem(new TodoItem { Title = "购物", CloudListId = "personal" });
+        _viewModel.RestoreHiddenCloudLists(["work"]);
+
+        _viewModel.ReplaceCloudTabs(directory, ["personal", "empty"]);
+
+        Assert.DoesNotContain(_viewModel.AllItems, item => item.CloudListId == "empty");
+        Assert.Equal(directory, _viewModel.CloudLists);
+        Assert.Equal(new[] { "personal", "empty" }, _viewModel.CloudTabs.Select(tab => tab.Id));
+    }
+
+    [Fact]
+    public void CloudLists_NotifyOnlyWhenDirectoryChanges()
+    {
+        var work = new CloudListTabInfo("work", "工作", null, 0);
+        var empty = new CloudListTabInfo("empty", "AI添加", "#5856D6", 1);
+        var renamed = empty with { Title = "收件箱" };
+        var recolored = renamed with { Color = "#34C759" };
+        var next = new CloudListTabInfo("personal", "个人", "#FF2D55", 1);
+        var snapshots = new List<IReadOnlyList<CloudListTabInfo>>();
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.CloudLists))
+            {
+                snapshots.Add(_viewModel.CloudLists);
+            }
+        };
+
+        _viewModel.ReplaceCloudTabs([work, empty], null);
+        _viewModel.RestoreHiddenCloudLists(["work"]);
+        _viewModel.ReplaceCloudTabs([work, empty], ["empty", "work"]);
+        _viewModel.ReplaceCloudTabs([work, renamed], null);
+        _viewModel.ReplaceCloudTabs([work, recolored], null);
+        _viewModel.ReplaceCloudTabs([recolored with { Rank = 0 }, next], null);
+
+        Assert.Empty(_viewModel.AllItems);
+        Assert.Collection(snapshots,
+            snapshot => Assert.Equal(new[] { work, empty }, snapshot),
+            snapshot => Assert.Equal(new[] { work, renamed }, snapshot),
+            snapshot => Assert.Equal(new[] { work, recolored }, snapshot),
+            snapshot => Assert.Equal(new[] { recolored with { Rank = 0 }, next }, snapshot));
     }
 
     [Fact]
@@ -890,7 +1030,7 @@ public sealed class TodoViewModelTests : IDisposable
 
         _viewModel.SelectCloudList("life");
         Assert.True(item.ShowListCard);
-        Assert.False(item.ShowListHeader);
+        Assert.Same(_viewModel.Items, _viewModel.TodoRows);
         _viewModel.SelectAllCloudLists();
         Assert.False(item.ShowListCard);
     }

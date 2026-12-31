@@ -242,7 +242,6 @@ public sealed partial class MainWindow
         note.Height = snapshot.Height;
         note.Visible = reopen;
         _stickyStore.SaveContent(note);
-        _stickyStore.SaveMeta();
         if (reopen)
         {
             OpenStickyNote(note, focus: false, activateWindow: false);
@@ -251,7 +250,7 @@ public sealed partial class MainWindow
         return note;
     }
 
-    private void DeleteStickyNote(StickyNote note)
+    private bool DeleteStickyNote(StickyNote note)
     {
         if (_openStickyWindows.TryGetValue(note.Id, out var win))
         {
@@ -259,7 +258,7 @@ public sealed partial class MainWindow
             win.Close();
         }
 
-        _stickyStore.Delete(note.Id);
+        return _stickyStore.Delete(note.Id);
     }
 
     private void RefreshStickyThemes()

@@ -19,6 +19,17 @@ public static class CalendarMonthWindow
     public static DateTime GridStartFor(DateTime month, DayOfWeek firstDayOfWeek = DayOfWeek.Monday) =>
         WeekStart(new DateTime(month.Year, month.Month, 1), firstDayOfWeek).AddDays(-42);
 
+    internal static double JumpOffsetFor(
+        DateTime gridStart, DateTime date, DayOfWeek firstDayOfWeek,
+        double rowHeight, double rowStride, double viewportHeight)
+    {
+        var monthStart = WeekStart(new DateTime(date.Year, date.Month, 1), firstDayOfWeek);
+        var firstMonthRow = (monthStart - gridStart).Days / 7;
+        var dateRow = (WeekStart(date, firstDayOfWeek) - gridStart).Days / 7;
+        var leadingRows = Math.Floor(Math.Max(0, viewportHeight - rowHeight) / (2 * rowStride));
+        return Math.Max(0, Math.Max(firstMonthRow, dateRow - leadingRows)) * rowStride;
+    }
+
     /// <summary>
     /// 需要从缓存读取的事件日期范围，两头各留一周余量。
     /// <paramref name="loadedWeeks"/> 为 0 表示网格还没建过，按默认周数估算。

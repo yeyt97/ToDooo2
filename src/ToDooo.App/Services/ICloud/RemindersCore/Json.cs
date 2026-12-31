@@ -33,6 +33,7 @@ public sealed class CoreException(string code, string message, string detail = "
     public string Detail { get; } = detail;
     // NETWORK also includes oversized responses and incomplete write acknowledgements.
     internal bool CanRetryRead { get; private init; }
+    internal double? ZoneBusyRetryAfterSeconds { get; init; }
     internal static CoreException Unreachable(string detail, bool canRetryRead) =>
         new CoreException("NETWORK", "Could not reach iCloud", detail) { CanRetryRead = canRetryRead }
             .WithPresentation("ErrorCouldNotReachICloud");

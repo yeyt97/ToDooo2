@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -10,6 +11,8 @@ internal sealed class CloudKit(
 {
     private readonly JsonNode recordZone = zone ?? Zone;
     private static readonly TimeSpan[] ChangeRetryDelays = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+    private static readonly double[] BusyWriteRetryDelays = [0.5, 2];
+    private const double MaxInlineRetrySeconds = 10;
     internal static JsonNode Zone => J.Node(new { zoneName = "Reminders", ownerRecordName = "_defaultOwner", zoneType = "REGULAR_CUSTOM_ZONE" });
     internal static JsonNode? Field(JsonNode r, string name) => r["fields"]?[name]?["value"];
     internal static string? Text(JsonNode r, string name)
@@ -40,17 +43,37 @@ internal sealed class CloudKit(
         foreach (var name in names.Distinct()) map[name] = J.Node(new { counter = map[name].Number("counter") + 1, modificationTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - 978307200, replicaID = Guid.NewGuid().ToString().ToUpperInvariant() });
         return String(new JsonObject { ["map"] = map }.ToJsonString());
     }
-    internal static void Reject(IEnumerable<JsonNode?> items)
+    internal static bool IsZoneBusy(string? code) => code is "TRY_AGAIN_LATER" or "ZONE_BUSY";
+    internal static CoreException ZoneBusy(string detail, double retryAfter = 0) =>
+        new CoreException("NETWORK", "iCloud is temporarily busy. Unsynced changes will be retried.", detail)
+            { ZoneBusyRetryAfterSeconds = retryAfter }.WithPresentation("ErrorICloudUnavailableWillRetry");
+
+    private static void Reject(IEnumerable<JsonNode?> items, double headerRetryAfter = 0)
     {
-        var error = items.FirstOrDefault(v => v?["serverErrorCode"] is not null); if (error is null) return;
+        var errors = items.Where(item => item.Text("serverErrorCode") is not null).ToArray();
+        var error = errors.FirstOrDefault(item => item.Text("serverErrorCode") != "ATOMIC_ERROR") ?? errors.FirstOrDefault();
+        if (error is null) return;
         var code = error.Text("serverErrorCode");
-        if (code is "CONFLICT" or "SERVER_RECORD_CHANGED") throw new CoreException("CONFLICT", "This reminder changed on another device while you were editing it.", error.ToJsonString()).WithPresentation("ErrorReminderEditConflict");
+        if (IsZoneBusy(code))
+        {
+            var retryAfter = headerRetryAfter;
+            if (error["retryAfter"] is JsonValue value && value.TryGetValue<double>(out var seconds) && double.IsFinite(seconds))
+                retryAfter = Math.Max(retryAfter, seconds);
+            throw ZoneBusy(code!, retryAfter);
+        }
+        if (code is "CONFLICT" or "SERVER_RECORD_CHANGED") throw new CoreException("CONFLICT", "This reminder changed on another device while you were editing it.", (error["serverRecord"] as JsonObject ?? error).ToJsonString()).WithPresentation("ErrorReminderEditConflict");
         if (code is "AUTHENTICATION_FAILED" or "AUTHENTICATION_REQUIRED") throw new CoreException("AUTH_REQUIRED", "Your iCloud session expired.").WithPresentation("ErrorICloudSessionExpired");
         if (code is "UNKNOWN_ITEM" or "NOT_FOUND" or "INVALID_ARGUMENTS" or "ACCESS_DENIED" or "PERMISSION_FAILURE" or "VALIDATION_FAILED" or "ZONE_NOT_FOUND" or "QUOTA_EXCEEDED")
             throw new CoreException("OPERATION_REJECTED", "iCloud refused a reminder operation. Review unsynced changes under Sync & storage in Settings.", code + ": " + error.Text("reason")).WithPresentation("ErrorReminderOperationRefused");
         // Keep transient/unknown service failures retryable, including during
         // restoration. They do not establish a rejected local edit.
         throw new CoreException("NETWORK", "iCloud rejected a reminder operation", code + ": " + error.Text("reason")).WithPresentation("ErrorReminderOperationRejected");
+    }
+    private static double RetryAfterSeconds(AppleAuth.Response response)
+    {
+        if (!response.Headers.TryGetValue("Retry-After", out var text) || !RetryConditionHeaderValue.TryParse(text, out var header)) return 0;
+        var wait = header.Delta ?? header.Date - DateTimeOffset.UtcNow ?? TimeSpan.Zero;
+        return Math.Max(0, wait.TotalSeconds);
     }
     private async Task<JsonNode> Post(string operation, JsonNode body, CancellationToken token)
     {
@@ -59,24 +82,25 @@ internal sealed class CloudKit(
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || !auth.Region.IsCloudKitUri(uri)) throw new CoreException("ERROR", "iCloud returned an unsafe service URL").WithPresentation("ErrorUnsafeICloudServiceUrl");
         var url = uri.GetLeftPart(UriPartial.Path).TrimEnd('/') + $"/database/1/{container}/production/private/" + operation + "?" + auth.Query + "&remapEnums=true&getCurrentSyncToken=true";
         var response = await auth.SendAsync(auth.Request(HttpMethod.Post, url, body, false), 32 * 1024 * 1024, token);
+        var result = J.Parse(response.Text) as JsonObject;
+        var zones = result.Array("zones");
+        var statuses = new JsonNode?[] { result }.Concat(result.Array("records"))
+            .Concat(zones).Concat(zones.SelectMany(zone => zone.Array("records")));
+        foreach (var status in statuses)
+            if (status.Text("serverErrorCode") is { } code) auth.ReportCloudKitError(operation, code);
         if (response.Status is < 200 or >= 300)
         {
             if (response.Text.Contains("termsUpdateNeeded")) throw new CoreException("TERMS_REQUIRED", "Apple requires you to accept updated iCloud terms.").WithPresentation("ErrorUpdatedICloudTermsRequired");
             if (response.Status is 401 or 403 or 421) throw new CoreException("AUTH_REQUIRED", "Your iCloud session expired.").WithPresentation("ErrorICloudSessionExpired");
-            if (response.Status == 409) throw new CoreException("CONFLICT", "This reminder changed on another device while you were editing it.", response.Text).WithPresentation("ErrorReminderEditConflict");
+            if (response.Status == 409 || IsZoneBusy(result.Text("serverErrorCode")))
+                Reject(statuses, RetryAfterSeconds(response));
             if (response.Status is >= 400 and < 500 && response.Status != 429)
-                throw new CoreException("ERROR", $"iCloud rejected the sync request (HTTP {response.Status}).", AppleAuth.Detail(J.Parse(response.Text))).WithPresentation("ErrorSyncRequestRejected", response.Status);
-            throw CoreException.Unreachable($"HTTP {response.Status}: {AppleAuth.Detail(J.Parse(response.Text))}",
+                throw new CoreException("ERROR", $"iCloud rejected the sync request (HTTP {response.Status}).", AppleAuth.Detail(result)).WithPresentation("ErrorSyncRequestRejected", response.Status);
+            throw CoreException.Unreachable($"HTTP {response.Status}: {AppleAuth.Detail(result)}",
                 canRetryRead: !response.HasRetryAfter && response.Status is 500 or 502 or 503 or 504);
         }
-        var result = JsonNode.Parse(response.Text) ?? throw new CoreException("ERROR", "Invalid CloudKit response").WithPresentation("ErrorInvalidCloudKitResponse");
-        // HTTP 200 can still carry a per-record CloudKit failure. Log only the
-        // endpoint and bounded error enum, never the record or server reason.
-        var statuses = new[] { result }.Concat(result.Array("records"))
-            .Concat(result.Array("zones")).Concat(result.Array("zones").SelectMany(z => z.Array("records")));
-        foreach (var status in statuses)
-            if (status.Text("serverErrorCode") is { } code) auth.ReportCloudKitError(operation, code);
-        Reject([result]);
+        if (result is null) throw new CoreException("ERROR", "Invalid CloudKit response").WithPresentation("ErrorInvalidCloudKitResponse");
+        Reject(operation == "records/modify" ? statuses : [result], RetryAfterSeconds(response));
         return result;
     }
     private static void Advance(HashSet<string> seen, string? next)
@@ -148,10 +172,21 @@ internal sealed class CloudKit(
     public async Task<JsonArray> Modify(JsonNode operation, CancellationToken token)
     {
         var operations = operation as JsonArray ?? new JsonArray(operation);
-        var response = await Post("records/modify", new JsonObject { ["operations"] = operations, ["zoneID"] = recordZone.DeepClone(), ["atomic"] = true }, token); var rows = response.Array("records"); Reject(rows);
-        if (operations.Any(op => !rows.Any(r => r.Text("recordName") == op?["record"].Text("recordName"))))
-            throw new CoreException("NETWORK", "iCloud did not acknowledge every changed record. The operation will be retried.").WithPresentation("ErrorICloudAcknowledgmentIncomplete");
-        return rows;
+        var body = new JsonObject { ["operations"] = operations, ["zoneID"] = recordZone.DeepClone(), ["atomic"] = true };
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var rows = (await Post("records/modify", body, token)).Array("records");
+                if (operations.Any(op => !rows.Any(r => r.Text("recordName") == op?["record"].Text("recordName"))))
+                    throw new CoreException("NETWORK", "iCloud did not acknowledge every changed record. The operation will be retried.").WithPresentation("ErrorICloudAcknowledgmentIncomplete");
+                return rows;
+            }
+            catch (CoreException error) when (attempt < BusyWriteRetryDelays.Length && error.ZoneBusyRetryAfterSeconds is >= 0 and <= MaxInlineRetrySeconds)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(BusyWriteRetryDelays[attempt], error.ZoneBusyRetryAfterSeconds.GetValueOrDefault())), token);
+            }
+        }
     }
 
     public async Task<JsonNode> ListZones(CancellationToken token) =>
